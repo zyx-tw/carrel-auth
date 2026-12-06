@@ -1,0 +1,18 @@
+{
+    "printWidth": 90,
+    "tabWidth": 4,
+    "useTabs": false,
+    "semi": true,
+    "singleQuote": false,
+    "trailingComma": "none",
+    "bracketSpacing": true,
+    "arrowParens": "avoid",
+    "overrides": [
+        {
+            "files": ["**/login/pages/*.tsx", "**/login/Template.tsx", "**/main.tsx"],
+            "options": {
+                "printWidth": 150
+            }
+        }
+    ]
+}
