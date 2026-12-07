@@ -1,0 +1,20 @@
+# The Carrel main site: the carrel binary from a release, checked against
+# its SHA-256, with config.json. It runs no machines (no_machines).
+FROM debian:13-slim AS fetch
+ARG CARREL_VERSION=v0.45.0
+ARG CARREL_SHA256=7e571edf3273e20a89480367f861b5c4ff5c4f94389ca0039d5e15f23828ef79
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSLo /carrel.tar.gz "https://github.com/zyx-tw/carrel/releases/download/$CARREL_VERSION/carrel-$CARREL_VERSION-linux-amd64.tar.gz" \
+  && echo "$CARREL_SHA256  /carrel.tar.gz" | sha256sum -c - \
+  && tar -xzf /carrel.tar.gz -C / \
+  && install -m 0755 "/carrel-$CARREL_VERSION-linux-amd64/dist/carrel" /carrel \
+  && mkdir /data
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=fetch /carrel /usr/local/bin/carrel
+# A named volume takes the owner of the directory it mounts over.
+COPY --from=fetch --chown=nonroot:nonroot /data /data
+COPY site/config.json /etc/carrel/config.json
+VOLUME /data
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/carrel", "-config", "/etc/carrel/config.json", "-listen", ":8080"]

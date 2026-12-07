@@ -1,0 +1,15 @@
+{
+  "origin": "https://carrel.zyx.tw",
+  "domain": "zyx.tw",
+  "site": "main",
+  "database": "/data/carrel.db",
+  "no_gateway": true,
+  "no_machines": true,
+  "trusted_proxy": "10.10.10.200",
+  "issuer": "https://auth.carrel.zyx.tw/realms/carrel",
+  "oidc": {
+    "username_claim": "carrel_username",
+    "admin_groups": ["carrel-admins"],
+    "member_groups": ["carrel-members"]
+  }
+}
