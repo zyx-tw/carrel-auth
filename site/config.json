@@ -2,6 +2,7 @@
   "origin": "https://carrel.zyx.tw",
   "domain": "zyx.tw",
   "site": "main",
+  "organization": "",
   "database": "/data/carrel.db",
   "no_gateway": true,
   "no_machines": true,
