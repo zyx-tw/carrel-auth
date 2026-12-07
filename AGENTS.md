@@ -63,5 +63,34 @@ A change to a page also needs screenshots at 1280 and 390 wide from `npm run dev
 
 - The Proxmox firewall of VM 117 lets only the gateway reach port 3180.
 - There is no admin person. Admin work goes through `kcadm.sh` with the service account in `.env`: `docker compose run --rm --entrypoint /bin/bash realm` in `/opt/carrel-auth`. A change that should last goes into `realm/apply.sh` instead.
-- Dumps are in `/opt/carrel-auth/backups`. The off-machine copy is the daily Proxmox backup of VM 117.
+- Dumps are in `/opt/carrel-auth/backups`. The off-machine copy is the daily Proxmox backup of VM 117 (see "Get a dump back from the Proxmox backup").
+- The DNS record, the gateway's Caddyfile and the firewall file of VM 117 are recorded in the private `zyx-tw/network` repository. Change them there first, then run its `tools/drift.sh`.
 - After a deploy, check the live site: the sign-in page shows both buttons, and `https://auth.carrel.zyx.tw/admin/` answers 404.
+
+## Get a dump back from the Proxmox backup
+
+Use this when VM 117 or its disk is lost. Run it on the Proxmox host as root. It reads only.
+
+```sh
+store=<name of the Proxmox Backup Server storage>
+cfg() { awk -v s="pbs: $store" -v k="$1" '$0==s{f=1;next} /^[a-z]+: /{f=0} f&&$1==k{print $2; exit}' /etc/pve/storage.cfg; }
+export PBS_REPOSITORY="$(cfg username)@$(cfg server):$(cfg datastore)" PBS_FINGERPRINT="$(cfg fingerprint)"
+export PBS_PASSWORD="$(cat "/etc/pve/priv/storage/$store.pw")"
+
+pvesm list "$store" --vmid 117          # the snapshots; take the newest: vm/117/<time>
+snap=vm/117/<time>
+dir=/drive-scsi0.img.fidx/part/1/opt/carrel-auth/backups
+proxmox-file-restore list "$snap" "$dir"
+
+d=$(mktemp -d)
+proxmox-file-restore extract "$snap" "$dir/keycloak-<time>.sql.gz" - > "$d/keycloak.sql.gz"
+gzip -t "$d/keycloak.sql.gz"            # no output: the dump is whole
+
+proxmox-file-restore status             # the helper VM that read the snapshot
+proxmox-file-restore stop <name from status>
+```
+
+- Load the dump as the README's "Restore" section says, then delete `$d`. The dump holds the signing keys and the providers' client secrets.
+- The path must start with `/drive-scsi0.img.fidx/part/<number>/`. A path without the partition number crashes the helper VM; stop it and try again.
+- The tool takes the password from `PBS_PASSWORD`. With only `PBS_PASSWORD_FILE` it cannot start a helper VM.
+- A snapshot holds the dumps that existed when the nightly backup ran. The newest dump can be up to 1 day older than the loss.
