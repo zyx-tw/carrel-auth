@@ -86,12 +86,17 @@ if admin <<'EOF' 2>/dev/null
 $kc update users/$id -r carrel -s 'attributes.carrel_username=["Ada@x"]'
 EOF
 then echo 'a Carrel name outside the pattern was taken' >&2; exit 1; fi
-admin <<'EOF'
-group=$($kc get groups -r carrel --fields id,name --format csv --noquotes | while IFS=, read -r i n; do [ "$n" = carrel-members ] && echo "$i"; done)
-$kc update users/$id/groups/$group -r carrel -n
-$kc update users/$id -r carrel -s 'attributes.carrel_username=["ada"]'
-EOF
+# The approval block from AGENTS.md, as an admin runs it: approve, promote,
+# take access away. Each run prints the groups ada is left in.
+approve() { # account, name, group or none
+  sed -n '/^## Approve a person/,/^## /p' AGENTS.md | sed -n '/^```sh$/,/^```$/p' | sed '1d;$d' |
+    sed "s|^account=<account name>; name=<carrel name>; to=.*|account=$1; name=$2; to=$3|" | bash
+}
+test "$(approve ada ada carrel-members)" = /carrel-members
 BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": ["/carrel-members"], "carrel_username": "ada", "carrel-mcp audience": true}' python3 deploy/smoke-sign-in.py
+test "$(approve ada ada carrel-admins)" = /carrel-admins
+test -z "$(approve ada ada none)"
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": "ada", "carrel-mcp audience": true}' python3 deploy/smoke-sign-in.py
 
 # A dump taken now holds the realm, and only its owner reads it. The backup
 # service is started again so the dump is newer than the realm job.

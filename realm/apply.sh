@@ -132,12 +132,17 @@ provider() { # alias, display name, client id, client secret, scope, place on th
 # A provider brings a name and an email, nothing else: any mapper on it is
 # removed, so no provider claim can set carrel_username or a group.
 no_mappers() { # alias
-  local at="identity-provider/instances/$1/mappers" id
-  "$kc" get "identity-provider/instances/$1" -r "$realm" --fields alias >/dev/null 2>&1 || return 0
-  for id in $("$kc" get "$at" -r "$realm" --fields id --format csv --noquotes); do
+  local at="identity-provider/instances/$1/mappers" aliases ids id
+  # Assignments, not loops over $(...): a failed lookup stops the script.
+  aliases=$("$kc" get identity-provider/instances -r "$realm" --fields alias --format csv --noquotes)
+  case $'\n'"$aliases"$'\n' in *$'\n'"$1"$'\n'*) ;; *) return 0 ;; esac
+  ids=$("$kc" get "$at" -r "$realm" --fields id --format csv --noquotes)
+  for id in $ids; do
     "$kc" delete "$at/$id" -r "$realm"
     echo "provider $1: removed mapper $id"
   done
+  ids=$("$kc" get "$at" -r "$realm" --fields id --format csv --noquotes)
+  if [ -n "$ids" ]; then echo "provider $1: mappers left: $ids" >&2; exit 1; fi
 }
 provider google Google "${GOOGLE_CLIENT_ID:-}" "${GOOGLE_CLIENT_SECRET:-}" "openid email profile" 1 true
 provider github GitHub "${GITHUB_CLIENT_ID:-}" "${GITHUB_CLIENT_SECRET:-}" "user:email" 2 false
@@ -163,7 +168,7 @@ group carrel-admins
 group carrel-members
 
 # The claims a Carrel site reads, in one client scope that every new client
-# gets: groups (names without the leading /) and carrel_username, the name an
+# gets: groups (full paths) and carrel_username, the name an
 # admin gave. A provider's name can be an email, which is no SSH principal.
 scope_id() { id_of client-scopes "$1"; }
 [ -n "$(scope_id carrel)" ] ||
@@ -172,11 +177,11 @@ scope_id() { id_of client-scopes "$1"; }
 scope=$(scope_id carrel)
 "$kc" update "client-scopes/$scope" -r "$realm" -s description="Groups and the Carrel name, for Carrel sites" \
   -s 'attributes."include.in.token.scope"=true'
-mapper() { # name, protocol mapper, extra config as JSON members
+mapper() { # name, protocol mapper, extra config as JSON members, in the ID token (default true)
   local at="client-scopes/$scope/protocol-mappers/models" id
   id=$(id_of "$at" "$1")
-  printf '{%s"name":"%s","protocol":"openid-connect","protocolMapper":"%s","config":{%s,"id.token.claim":"true","access.token.claim":"true","userinfo.token.claim":"true","introspection.token.claim":"true"}}' \
-    "${id:+\"id\":\"$id\",}" "$1" "$2" "$3" > /tmp/mapper.json
+  printf '{%s"name":"%s","protocol":"openid-connect","protocolMapper":"%s","config":{%s,"id.token.claim":"%s","access.token.claim":"true","userinfo.token.claim":"true","introspection.token.claim":"true"}}' \
+    "${id:+\"id\":\"$id\",}" "$1" "$2" "$3" "${4:-true}" > /tmp/mapper.json
   if [ -n "$id" ]; then "$kc" update "$at/$id" -r "$realm" -f /tmp/mapper.json; else "$kc" create "$at" -r "$realm" -f /tmp/mapper.json; fi
   rm -f /tmp/mapper.json
 }
@@ -185,7 +190,8 @@ mapper() { # name, protocol mapper, extra config as JSON members
 mapper groups oidc-group-membership-mapper '"claim.name":"groups","full.path":"true"'
 mapper carrel_username oidc-usermodel-attribute-mapper '"user.attribute":"carrel_username","claim.name":"carrel_username","jsonType.label":"String"'
 # Carrel accepts only access tokens for its audience (OIDCConfig.Audience).
-mapper audience oidc-audience-mapper "\"included.custom.audience\":\"${CARREL_AUDIENCE:-carrel-mcp}\""
+# Not in the ID token: another client checks that its own id is the audience.
+mapper audience oidc-audience-mapper "\"included.custom.audience\":\"${CARREL_AUDIENCE:-carrel-mcp}\"" false
 [ -n "$(id_of default-default-client-scopes carrel)" ] || "$kc" update "default-default-client-scopes/$scope" -r "$realm"
 
 echo "realm $realm applied"

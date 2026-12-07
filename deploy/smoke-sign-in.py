@@ -113,15 +113,16 @@ def decode(jwt):
     return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
 
 
-def access_claims(opener, verifier, url):
-    """The access token, which is what a Carrel site verifies."""
+def tokens(opener, verifier, url):
+    """The access token, which is what a Carrel site verifies, and the ID token."""
     code = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["code"][0]
     status, _, body = fetch(opener, BASE + "/realms/carrel/protocol/openid-connect/token", {
         "grant_type": "authorization_code", "client_id": CLIENT, "code": code,
         "redirect_uri": ACCOUNT, "code_verifier": verifier,
     })
     assert status == 200, body
-    return decode(json.loads(body)["access_token"])
+    body = json.loads(body)
+    return decode(body["access_token"]), decode(body["id_token"])
 
 
 def has_code(url):
@@ -133,7 +134,10 @@ if os.environ.get("CLAIMS"):
     # nothing for a person nobody approved.
     opener, verifier, url, body = sign_in("ada")
     assert has_code(url), (url, page_of(body))
-    token = access_claims(opener, verifier, url)
+    token, id_token = tokens(opener, verifier, url)
+    # The ID token is for the client alone: a client that checks its own id
+    # as the audience refuses one that names another.
+    assert id_token.get("aud") in (CLIENT, [CLIENT]), id_token.get("aud")
     aud = token.get("aud")
     aud = aud if isinstance(aud, list) else [aud]
     got = {"groups": token.get("groups"), "carrel_username": token.get("carrel_username"), "carrel-mcp audience": "carrel-mcp" in aud}
