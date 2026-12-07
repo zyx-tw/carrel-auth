@@ -25,10 +25,22 @@ for try in 1 2 3; do
   [ "$try" = 3 ] && exit 1
   sleep 2
 done
-docker compose up -d --wait db keycloak backup carrel
+# Sign-in first, so a site that fails to start leaves the realm applied.
+# --remove-orphans stops a service a release no longer has; its volume stays.
+docker compose up -d --wait --remove-orphans db keycloak backup
 docker compose run --rm realm
 # The backup service dumps when it starts, then every 24 hours: started again
 # here, every deploy leaves a dump that holds the realm as just applied.
 docker compose restart backup
+# The main site. It is ready when it answers on its own name; a site that
+# does not answer fails the deploy, and the previous release comes back.
+docker compose up -d carrel
+port=$(sed -n 's/^CARREL_SITE_PORT=//p' .env)
+for try in $(seq 30); do
+  code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: carrel.zyx.tw' -X POST "http://127.0.0.1:${port:-8081}/mcp" || true)
+  [ "$code" = 401 ] && break
+  [ "$try" = 30 ] && { echo "the main site does not answer on port ${port:-8081}" >&2; exit 1; }
+  sleep 1
+done
 systemd-notify --ready
-exec docker compose logs -f --since 1s keycloak
+exec docker compose logs -f --since 1s keycloak carrel

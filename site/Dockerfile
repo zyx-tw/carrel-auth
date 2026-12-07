@@ -9,12 +9,15 @@ RUN curl -fsSLo /carrel.tar.gz "https://github.com/zyx-tw/carrel/releases/downlo
   && tar -xzf /carrel.tar.gz -C / \
   && install -m 0755 "/carrel-$CARREL_VERSION-linux-amd64/dist/carrel" /carrel \
   && mkdir /data
+# Readable by the nonroot user whatever the mode of the checkout.
+COPY site/config.json /etc-carrel/config.json
+RUN chmod 0755 /etc-carrel && chmod 0444 /etc-carrel/config.json
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM --platform=linux/amd64 gcr.io/distroless/static-debian12:nonroot
 COPY --from=fetch /carrel /usr/local/bin/carrel
 # A named volume takes the owner of the directory it mounts over.
 COPY --from=fetch --chown=nonroot:nonroot /data /data
-COPY site/config.json /etc/carrel/config.json
+COPY --from=fetch /etc-carrel /etc/carrel
 VOLUME /data
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/carrel", "-config", "/etc/carrel/config.json", "-listen", ":8080"]
