@@ -15,7 +15,7 @@ jobs:
       actions: read
       id-token: write
     with:
-      images: '["ghcr.io/zyx-tw/carrel-auth"]'
+      images: '["ghcr.io/zyx-tw/carrel-auth", "ghcr.io/zyx-tw/carrel-site"]'
       target: land
       tenant: compose
       app: carrel-auth

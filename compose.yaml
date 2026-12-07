@@ -1,9 +1,9 @@
 # carrel-auth on Docker Compose: Keycloak with the sign-in theme, its
-# PostgreSQL, a daily dump of that database, and a one-shot job that applies
-# the realm.
+# PostgreSQL, a daily dump of that database, a one-shot job that applies
+# the realm, and the Carrel main site that signs people in through it.
 #
 #   cp .env.example .env    # then fill in the secrets
-#   docker compose up -d --wait db keycloak backup
+#   docker compose up -d --wait db keycloak backup carrel
 #   docker compose run --rm realm
 #
 # Keycloak's port binds to 127.0.0.1: put a reverse proxy with TLS in front
@@ -83,6 +83,19 @@ services:
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
 
+  # The main site, carrel.zyx.tw: the Carrel control plane with no machines.
+  # It trusts the tokens of the realm above through its public name.
+  carrel:
+    image: ghcr.io/zyx-tw/carrel-site:${CARREL_AUTH_VERSION:-main}
+    restart: unless-stopped
+    volumes:
+      - carrel:/data
+    # A network of its own: the public site cannot reach Keycloak's admin
+    # port or the database, only the public sign-in through the gateway.
+    networks: [site]
+    ports:
+      - "${CARREL_SITE_BIND:?set CARREL_SITE_BIND}:${CARREL_SITE_PORT:?set CARREL_SITE_PORT}:8080"
+
   backup:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -125,3 +138,7 @@ services:
 
 volumes:
   db:
+  carrel:
+
+networks:
+  site:
