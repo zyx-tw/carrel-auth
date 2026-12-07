@@ -129,8 +129,20 @@ provider() { # alias, display name, client id, client secret, scope, place on th
   "$kc" update "$at" -r "$realm" -m -f /tmp/provider.json
   rm -f /tmp/provider.json
 }
+# A provider brings a name and an email, nothing else: any mapper on it is
+# removed, so no provider claim can set carrel_username or a group.
+no_mappers() { # alias
+  local at="identity-provider/instances/$1/mappers" id
+  "$kc" get "identity-provider/instances/$1" -r "$realm" --fields alias >/dev/null 2>&1 || return 0
+  for id in $("$kc" get "$at" -r "$realm" --fields id --format csv --noquotes); do
+    "$kc" delete "$at/$id" -r "$realm"
+    echo "provider $1: removed mapper $id"
+  done
+}
 provider google Google "${GOOGLE_CLIENT_ID:-}" "${GOOGLE_CLIENT_SECRET:-}" "openid email profile" 1 true
 provider github GitHub "${GITHUB_CLIENT_ID:-}" "${GITHUB_CLIENT_SECRET:-}" "user:email" 2 false
+no_mappers google
+no_mappers github
 
 # Who may use a Carrel site that trusts this realm. Signing in makes an
 # account, nothing more: an admin approves a person by adding them to a group
@@ -158,6 +170,8 @@ scope_id() { id_of client-scopes "$1"; }
   "$kc" create client-scopes -r "$realm" -s name=carrel -s protocol=openid-connect \
     -s description="Groups and the Carrel name, for Carrel sites" -s 'attributes."include.in.token.scope"=true'
 scope=$(scope_id carrel)
+"$kc" update "client-scopes/$scope" -r "$realm" -s description="Groups and the Carrel name, for Carrel sites" \
+  -s 'attributes."include.in.token.scope"=true'
 mapper() { # name, protocol mapper, extra config as JSON members
   local at="client-scopes/$scope/protocol-mappers/models" id
   id=$(id_of "$at" "$1")
@@ -166,8 +180,12 @@ mapper() { # name, protocol mapper, extra config as JSON members
   if [ -n "$id" ]; then "$kc" update "$at/$id" -r "$realm" -f /tmp/mapper.json; else "$kc" create "$at" -r "$realm" -f /tmp/mapper.json; fi
   rm -f /tmp/mapper.json
 }
-mapper groups oidc-group-membership-mapper '"claim.name":"groups","full.path":"false"'
+# Full paths: Carrel strips the leading /, so /carrel-admins matches and a
+# subgroup elsewhere that happens to be named carrel-admins does not.
+mapper groups oidc-group-membership-mapper '"claim.name":"groups","full.path":"true"'
 mapper carrel_username oidc-usermodel-attribute-mapper '"user.attribute":"carrel_username","claim.name":"carrel_username","jsonType.label":"String"'
+# Carrel accepts only access tokens for its audience (OIDCConfig.Audience).
+mapper audience oidc-audience-mapper "\"included.custom.audience\":\"${CARREL_AUDIENCE:-carrel-mcp}\""
 [ -n "$(id_of default-default-client-scopes carrel)" ] || "$kc" update "default-default-client-scopes/$scope" -r "$realm"
 
 echo "realm $realm applied"

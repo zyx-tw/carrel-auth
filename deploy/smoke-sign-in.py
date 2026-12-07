@@ -2,8 +2,8 @@
 
 deploy/smoke.sh runs it after deploy/smoke-standin.sh: BASE is the stack's
 address, PASSWORD the one the rig gave its accounts. With CLAIMS set it only
-signs ada in through CLIENT and compares the token's Carrel claims with
-CLAIMS, a JSON object.
+signs ada in through CLIENT and compares the access token's Carrel claims
+with CLAIMS, a JSON object.
 """
 
 import base64
@@ -105,8 +105,23 @@ def claims(opener, verifier, url):
         "redirect_uri": ACCOUNT, "code_verifier": verifier,
     })
     assert status == 200, body
-    payload = json.loads(body)["id_token"].split(".")[1]
+    return decode(json.loads(body)["id_token"])
+
+
+def decode(jwt):
+    payload = jwt.split(".")[1]
     return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+
+
+def access_claims(opener, verifier, url):
+    """The access token, which is what a Carrel site verifies."""
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["code"][0]
+    status, _, body = fetch(opener, BASE + "/realms/carrel/protocol/openid-connect/token", {
+        "grant_type": "authorization_code", "client_id": CLIENT, "code": code,
+        "redirect_uri": ACCOUNT, "code_verifier": verifier,
+    })
+    assert status == 200, body
+    return decode(json.loads(body)["access_token"])
 
 
 def has_code(url):
@@ -118,8 +133,10 @@ if os.environ.get("CLAIMS"):
     # nothing for a person nobody approved.
     opener, verifier, url, body = sign_in("ada")
     assert has_code(url), (url, page_of(body))
-    token = claims(opener, verifier, url)
-    got = {"groups": token.get("groups"), "carrel_username": token.get("carrel_username")}
+    token = access_claims(opener, verifier, url)
+    aud = token.get("aud")
+    aud = aud if isinstance(aud, list) else [aud]
+    got = {"groups": token.get("groups"), "carrel_username": token.get("carrel_username"), "carrel-mcp audience": "carrel-mcp" in aud}
     assert got == json.loads(os.environ["CLAIMS"]), got
     print("carrel claims:", json.dumps(got))
     raise SystemExit(0)

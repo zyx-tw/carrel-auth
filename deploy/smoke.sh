@@ -66,12 +66,22 @@ admin() { # a kcadm script on stdin, run inside the image
       'id=$($kc get users -r carrel -q exact=true -q username=ada --fields id --format csv --noquotes)'
     cat; } | docker compose run --rm -T -e BASE="$base" --entrypoint /bin/bash realm -s
 }
+# A mapper on a provider could write carrel_username from the provider's
+# claims. The realm job removes every one.
+admin <<'EOF'
+$kc create identity-provider/instances/github/mappers -r carrel -s name=planted -s identityProviderAlias=github \
+  -s identityProviderMapper=github-user-attribute-mapper -s config.jsonField=login -s config.userAttribute=carrel_username -s config.syncMode=FORCE
+EOF
+out=$(docker compose run --rm realm)
+grep -q 'provider github: removed mapper' <<<"$out"
+test "$(sql "select count(*) from identity_provider_mapper m join realm r on r.id = m.realm_id where r.name = 'carrel'")" = 0
+
 admin <<'EOF'
 $kc create clients -r carrel -s clientId=carrel-smoke -s publicClient=true -s standardFlowEnabled=true \
   -s directAccessGrantsEnabled=false -s "redirectUris=[\"$BASE/realms/carrel/account/\"]" \
   -s 'attributes."pkce.code.challenge.method"=S256'
 EOF
-BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": null}' python3 deploy/smoke-sign-in.py
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": null, "carrel-mcp audience": true}' python3 deploy/smoke-sign-in.py
 if admin <<'EOF' 2>/dev/null
 $kc update users/$id -r carrel -s 'attributes.carrel_username=["Ada@x"]'
 EOF
@@ -81,7 +91,7 @@ group=$($kc get groups -r carrel --fields id,name --format csv --noquotes | whil
 $kc update users/$id/groups/$group -r carrel -n
 $kc update users/$id -r carrel -s 'attributes.carrel_username=["ada"]'
 EOF
-BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": ["carrel-members"], "carrel_username": "ada"}' python3 deploy/smoke-sign-in.py
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": ["/carrel-members"], "carrel_username": "ada", "carrel-mcp audience": true}' python3 deploy/smoke-sign-in.py
 
 # A dump taken now holds the realm, and only its owner reads it. The backup
 # service is started again so the dump is newer than the realm job.

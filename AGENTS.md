@@ -44,22 +44,27 @@ A change to a page also needs screenshots at 1280 and 390 wide from `npm run dev
 
 ## Approve a person
 
-Signing in only makes an account. To let a person use a Carrel site that trusts this realm, an admin does 2 things in `/opt/carrel-auth` on VM 117:
+Signing in only makes an account. To let a person use a Carrel site that trusts this realm, an admin gives them a Carrel name and puts them in exactly one group: `carrel-members`, or `carrel-admins` for an admin. Run this in `/opt/carrel-auth` on VM 117:
 
 ```sh
 docker compose run --rm -T --entrypoint /bin/bash realm -s <<'EOF'
+set -euo pipefail
+account=<account name>; name=<carrel name>; to=carrel-members   # or carrel-admins
 kc=/opt/keycloak/bin/kcadm.sh; export KCADM_CONFIG=/tmp/k
-$kc config credentials --server http://keycloak:8080 --realm master --client "$KC_BOOTSTRAP_ADMIN_CLIENT_ID" --secret "$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" >/dev/null
-id=$($kc get users -r carrel -q exact=true -q username=<account name> --fields id --format csv --noquotes)
-group=$($kc get groups -r carrel --fields id,name --format csv --noquotes | while IFS=, read -r i n; do [ "$n" = carrel-members ] && echo "$i"; done)
-$kc update users/$id/groups/$group -r carrel -n
-$kc update users/$id -r carrel -s 'attributes.carrel_username=["<carrel name>"]'
+$kc config credentials --server http://keycloak:8080 --realm master --client "$KC_BOOTSTRAP_ADMIN_CLIENT_ID" --secret "$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" >/dev/null 2>&1
+group() { $kc get groups -r carrel --fields id,name --format csv --noquotes | while IFS=, read -r i n; do [ "$n" = "$1" ] && echo "$i"; done; }
+id=$($kc get users -r carrel -q exact=true -q username="$account" --fields id --format csv --noquotes)
+[ -n "$id" ] || { echo "no account $account" >&2; exit 1; }
+# The name first: a name Keycloak refuses leaves the person in no group.
+$kc update users/$id -r carrel -s "attributes.carrel_username=[\"$name\"]"
+for g in carrel-members carrel-admins; do $kc delete users/$id/groups/$(group $g) -r carrel 2>/dev/null || true; done
+$kc update users/$id/groups/$(group $to) -r carrel -n
 EOF
 ```
 
-- Use `carrel-admins` instead of `carrel-members` for an admin.
+- To promote or demote, run it again with the other group: it removes both groups before adding one.
+- To take access away, remove both groups (the `for` line alone). The person's next token has no group, and Carrel refuses it. A token already issued stays valid until it expires.
 - The Carrel name becomes the person's name and SSH principal on Carrel. Check that no other account has it: Keycloak does not keep it unique.
-- To take access away, remove the group. The person's next token has no group, and Carrel refuses it.
 - Group membership and names are data, not code: never write a person's account name or email into this repository, an issue or a pull request.
 
 ## Deploy
