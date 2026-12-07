@@ -35,11 +35,13 @@ docker compose restart backup
 # The main site. It is ready when it answers on its own name; a site that
 # does not answer fails the deploy, and the previous release comes back.
 docker compose up -d carrel
+bind=$(sed -n 's/^CARREL_SITE_BIND=//p' .env)
 port=$(sed -n 's/^CARREL_SITE_PORT=//p' .env)
+[ "$bind" = 0.0.0.0 ] && bind=127.0.0.1
 for try in $(seq 30); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: carrel.zyx.tw' -X POST "http://127.0.0.1:${port:-8081}/mcp" || true)
+  code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: carrel.zyx.tw' -X POST "http://$bind:$port/mcp" || true)
   [ "$code" = 401 ] && break
-  [ "$try" = 30 ] && { echo "the main site does not answer on port ${port:-8081}" >&2; exit 1; }
+  [ "$try" = 30 ] && { echo "the main site does not answer on $bind:$port" >&2; exit 1; }
   sleep 1
 done
 systemd-notify --ready

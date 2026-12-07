@@ -94,7 +94,7 @@ services:
     # port or the database, only the public sign-in through the gateway.
     networks: [site]
     ports:
-      - "${CARREL_SITE_BIND:-127.0.0.1}:${CARREL_SITE_PORT:-8081}:8080"
+      - "${CARREL_SITE_BIND:?set CARREL_SITE_BIND}:${CARREL_SITE_PORT:?set CARREL_SITE_PORT}:8080"
 
   backup:
     image: postgres:17-alpine
