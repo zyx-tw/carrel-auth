@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# The image as deployed: compose.yaml with throwaway secrets, the realm applied
+# twice, then the sign-in page, a sign-in through a stand-in provider, the
+# closed doors and a database dump. ci runs
+# it with the image loaded as ghcr.io/zyx-tw/carrel-auth:ci.
+set -euo pipefail
+trap 'docker compose logs --tail 80; docker compose --profile job down -v; rm -rf backups' EXIT
+base=http://127.0.0.1:3998
+sed -e 's/^CARREL_AUTH_VERSION=.*/CARREL_AUTH_VERSION=ci/' \
+  -e "s|^CARREL_AUTH_URL=.*|CARREL_AUTH_URL=$base|" -e "s|^CARREL_AUTH_ADMIN_URL=.*|CARREL_AUTH_ADMIN_URL=$base|" \
+  -e 's/^CARREL_AUTH_PORT=.*/CARREL_AUTH_PORT=3998/' \
+  -e "s/^CARREL_AUTH_DB_PASSWORD=.*/CARREL_AUTH_DB_PASSWORD=$(openssl rand -hex 16)/" \
+  -e "s/^CARREL_AUTH_ADMIN_CLIENT_SECRET=.*/CARREL_AUTH_ADMIN_CLIENT_SECRET=$(openssl rand -hex 16)/" \
+  -e 's/^GOOGLE_CLIENT_ID=.*/GOOGLE_CLIENT_ID=ci/' -e 's/^GOOGLE_CLIENT_SECRET=.*/GOOGLE_CLIENT_SECRET=ci/' \
+  -e 's/^GITHUB_CLIENT_ID=.*/GITHUB_CLIENT_ID=ci/' -e 's/^GITHUB_CLIENT_SECRET=.*/GITHUB_CLIENT_SECRET=ci/' .env.example > .env
+mkdir -p backups && chmod 777 backups
+docker compose up -d --wait db keycloak backup
+docker compose run --rm realm
+# A second run finds the realm as it left it.
+again=$(docker compose run --rm realm)
+grep -q 'realm carrel applied' <<<"$again"
+# Google's email counts as proven, GitHub's does not.
+trust=$(docker compose exec -T db psql -U keycloak -d keycloak -Atc 'select provider_alias, trust_email from identity_provider order by 1' </dev/null | tr '\n' ' ')
+test "$trust" = 'github|f google|t '
+
+auth="$base/realms/carrel/protocol/openid-connect/auth?client_id=account-console&response_type=code&scope=openid&redirect_uri=$base/realms/carrel/account/&code_challenge=$(openssl rand -hex 32)&code_challenge_method=S256"
+page=$(curl -fsS "$auth")
+# The sign-in page is this repository's theme and offers both providers.
+grep -q 'themeName = "carrel"' <<<"$page"
+grep -q 'pageId = "login.ftl"' <<<"$page"
+grep -q '"alias": *"google"' <<<"$page"
+grep -q '"alias": *"github"' <<<"$page"
+# Google comes first.
+test "$(grep -o '"alias": *"[a-z]*"' <<<"$page" | head -n 1 | grep -c google)" = 1
+# Its script and its font come from the theme, not from another host.
+script=$(grep -o '/resources/[^"]*/login/carrel/dist/assets/[^"]*\.js' <<<"$page" | head -n 1)
+curl -fsS -o /dev/null "$base$script"
+
+# Nobody signs up or resets a password here.
+test "$(curl -s -o /dev/null -w '%{http_code}' "${auth/openid-connect\/auth/openid-connect/registrations}")" = 400
+reset=$(curl -s "$base/realms/carrel/login-actions/reset-credentials?client_id=account-console")
+if grep -q 'login-reset-password.ftl' <<<"$reset"; then echo 'the reset page is drawn' >&2; exit 1; fi
+
+# What the realm job set, read from the database: no required action is on,
+# no client takes a password grant, the sign-in flow is this repository's.
+sql() { docker compose exec -T db psql -U keycloak -d keycloak -Atc "$1" </dev/null; }
+test "$(sql "select count(*) from required_action_provider p join realm r on r.id = p.realm_id where r.name = 'carrel' and (p.enabled or p.default_action)")" = 0
+test "$(sql "select count(*) from client c join realm r on r.id = c.realm_id where r.name = 'carrel' and c.direct_access_grants_enabled")" = 0
+test "$(sql "select f.alias from realm r join authentication_flow f on f.id = r.browser_flow where r.name = 'carrel'")" = 'carrel browser'
+test "$(sql "select f.alias from realm r join authentication_flow f on f.id = r.direct_grant_flow where r.name = 'carrel'")" = 'carrel password grant'
+test "$(sql "select f.alias from realm r join realm_attribute a on a.realm_id = r.id and a.name = 'firstBrokerLoginFlowId' join authentication_flow f on f.id = a.value where r.name = 'carrel'")" = 'carrel first login'
+
+# The rule end to end: a realm stands in for the providers, a person signs in
+# through it, and every typed way in is refused.
+password=$(openssl rand -hex 12)
+docker compose run --rm -T -e BASE="$base" -e PASSWORD="$password" --entrypoint /bin/bash realm -s < deploy/smoke-standin.sh
+BASE="$base" PASSWORD="$password" python3 deploy/smoke-sign-in.py
+
+# A dump taken now holds the realm, and only its owner reads it. The backup
+# service is started again so the dump is newer than the realm job.
+docker compose exec -T backup sh -c 'rm -f /backups/keycloak-*' </dev/null
+docker compose restart backup
+for _ in $(seq 90); do
+  docker compose exec -T backup sh -c 'ls /backups/keycloak-*.sql.gz' </dev/null >/dev/null 2>&1 && break
+  sleep 1
+done
+# grep reads to the end: with pipefail, grep -q would stop early and fail the pipe.
+test "$(docker compose exec -T backup sh -c 'gzip -dc /backups/keycloak-*.sql.gz' </dev/null | grep -c 'carrel first login')" -ge 1
+test "$(docker compose exec -T backup sh -c 'stat -c %a /backups/keycloak-*.sql.gz' </dev/null)" = 600
+echo smoke ok

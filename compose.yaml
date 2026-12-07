@@ -1,0 +1,127 @@
+# carrel-auth on Docker Compose: Keycloak with the sign-in theme, its
+# PostgreSQL, a daily dump of that database, and a one-shot job that applies
+# the realm.
+#
+#   cp .env.example .env    # then fill in the secrets
+#   docker compose up -d --wait db keycloak backup
+#   docker compose run --rm realm
+#
+# Keycloak's port binds to 127.0.0.1: put a reverse proxy with TLS in front
+# and pass only /realms/<realm>/ and /resources/ through it. The admin console
+# then stays off the public name.
+name: carrel-auth
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${CARREL_AUTH_DB_PASSWORD:?set CARREL_AUTH_DB_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
+  keycloak:
+    image: ghcr.io/zyx-tw/carrel-auth:${CARREL_AUTH_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      KC_DB_URL: jdbc:postgresql://db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${CARREL_AUTH_DB_PASSWORD}
+      KC_HOSTNAME: ${CARREL_AUTH_URL:?set CARREL_AUTH_URL}
+      KC_HOSTNAME_ADMIN: ${CARREL_AUTH_ADMIN_URL:-http://127.0.0.1:8080}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_BOOTSTRAP_ADMIN_CLIENT_ID: ${CARREL_AUTH_ADMIN_CLIENT_ID:-carrel-auth-apply}
+      KC_BOOTSTRAP_ADMIN_CLIENT_SECRET: ${CARREL_AUTH_ADMIN_CLIENT_SECRET:?set CARREL_AUTH_ADMIN_CLIENT_SECRET}
+      JAVA_OPTS_KC_HEAP: ${CARREL_AUTH_HEAP:--Xms256m -Xmx768m}
+    ports:
+      - "${CARREL_AUTH_BIND:-127.0.0.1}:${CARREL_AUTH_PORT:-8080}:8080"
+    healthcheck:
+      # The image has no curl: ask the management port with bash.
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          read -r answer <&3 &&
+          case "$$answer" in *" 200 "*) true ;; *) false ;; esac
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+      start_interval: 2s
+
+  # Run after every deploy: docker compose run --rm realm
+  realm:
+    image: ghcr.io/zyx-tw/carrel-auth:${CARREL_AUTH_VERSION:-latest}
+    profiles: [job]
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/opt/carrel/realm/apply.sh"]
+    command: []
+    environment:
+      KEYCLOAK_URL: http://keycloak:8080
+      CARREL_AUTH_REALM: ${CARREL_AUTH_REALM:-carrel}
+      CARREL_AUTH_NAME: ${CARREL_AUTH_NAME:-Carrel}
+      KC_BOOTSTRAP_ADMIN_CLIENT_ID: ${CARREL_AUTH_ADMIN_CLIENT_ID:-carrel-auth-apply}
+      KC_BOOTSTRAP_ADMIN_CLIENT_SECRET: ${CARREL_AUTH_ADMIN_CLIENT_SECRET}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${CARREL_AUTH_DB_PASSWORD}
+      KEEP_DAYS: ${CARREL_AUTH_BACKUP_DAYS:-14}
+    volumes:
+      - ${CARREL_AUTH_BACKUP_DIR:-./backups}:/backups
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        # A dump holds the realm's signing keys and the providers' client
+        # secrets, so only the owner of the directory reads it.
+        umask 077
+        set -o pipefail
+        # A dump is a backup when pg_dump reached its last line and the realm
+        # table is in it. Otherwise Keycloak has not filled the database yet,
+        # or the dump broke: try again soon.
+        whole() {
+          gzip -dc "$$1" | tail -n 5 | grep -c 'PostgreSQL database dump complete' > /dev/null &&
+            gzip -dc "$$1" | grep -c 'CREATE TABLE public.realm ' > /dev/null
+        }
+        while true; do
+          name=/backups/keycloak-$$(date -u +%Y%m%dT%H%M%SZ).sql.gz
+          if pg_dump -h db -U keycloak keycloak | gzip > "$$name.part" && whole "$$name.part"; then
+            mv "$$name.part" "$$name"
+            find /backups -name 'keycloak-*.sql.gz' -mtime +"$$KEEP_DAYS" -delete
+            echo "backup written: $$name"
+            sleep 86400
+          else
+            echo "backup failed: $$name" >&2
+            rm -f "$$name.part"
+            sleep 30
+          fi
+        done
+
+volumes:
+  db:
