@@ -12,5 +12,6 @@
     "username_claim": "carrel_username",
     "admin_groups": ["carrel-admins"],
     "member_groups": ["carrel-members"]
-  }
+  },
+  "orgs": {}
 }
