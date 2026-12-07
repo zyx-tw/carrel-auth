@@ -27,5 +27,8 @@ for try in 1 2 3; do
 done
 docker compose up -d --wait db keycloak backup
 docker compose run --rm realm
+# The backup service dumps when it starts, then every 24 hours: started again
+# here, every deploy leaves a dump that holds the realm as just applied.
+docker compose restart backup
 systemd-notify --ready
 exec docker compose logs -f --since 1s keycloak

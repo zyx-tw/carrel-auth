@@ -22,7 +22,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npx prettier --check .
-      - run: bash -n ../realm/apply.sh ../deploy/smoke.sh && sh -n ../deploy/carrel-start.sh
+      - run: bash -n ../realm/apply.sh ../deploy/smoke.sh ../deploy/smoke-standin.sh && sh -n ../deploy/carrel-start.sh && python3 -m py_compile ../deploy/smoke-sign-in.py
         shell: bash
 
   image:

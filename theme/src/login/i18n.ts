@@ -10,7 +10,7 @@ const { useI18n, ofTypeI18n } = i18nBuilder
             errorTitle: "Cannot sign in",
             backToApplication: "Back",
             federatedIdentityExistsMessage:
-                "An account with {0} {1} already exists. Sign in the way you did the first time."
+                "An account with this name or email already exists. Sign in the way you did the first time."
         }
     })
     .build();

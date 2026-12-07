@@ -40,3 +40,4 @@ A change to a page also needs screenshots at 1280 and 390 wide from `npm run dev
 - `realm/apply.sh` is the only place realm settings live. Do not change the live realm by hand; change the script and deploy.
 - The script runs inside the Keycloak image, which has bash and `kcadm.sh` and no curl, jq or python.
 - Secrets come from the environment. Never print one and never commit `.env`.
+- `deploy/smoke-sign-in.py` signs in through a stand-in provider and then tries every typed way in. A change to a flow, a required action or a client adds its case there.

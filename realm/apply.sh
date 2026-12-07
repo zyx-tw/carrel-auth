@@ -5,9 +5,11 @@
 # The realm's rule: an account comes only from Google or GitHub. Nobody types
 # a name, an email or a password here, so nobody can claim someone else's.
 set -euo pipefail
+umask 077
 
 realm=${CARREL_AUTH_REALM:-carrel}
-flow="carrel first login"
+first="carrel first login"
+browser="carrel browser"
 kc=/opt/keycloak/bin/kcadm.sh
 export KCADM_CONFIG=${KCADM_CONFIG:-/tmp/kcadm.config}
 
@@ -28,35 +30,92 @@ done
   -s registrationAllowed=false -s resetPasswordAllowed=false -s rememberMe=false \
   -s registrationEmailAsUsername=false -s editUsernameAllowed=false \
   -s loginWithEmailAllowed=false -s duplicateEmailsAllowed=false -s verifyEmail=false \
-  -s sslRequired=external
+  -s bruteForceProtected=true -s sslRequired=external
 "$kc" update users/profile -r "$realm" -f /opt/carrel/realm/profile.json >/dev/null
+
+# Flows are made step by step, and a step is added only when it is missing, so
+# a run that stopped halfway is finished by the next one.
+path() { printf '%s' "${1// /%20}"; }
+flow() { # alias, description
+  "$kc" get authentication/flows -r "$realm" --fields alias --format csv --noquotes | grep -qx "$1" ||
+    "$kc" create authentication/flows -r "$realm" -s alias="$1" -s providerId=basic-flow -s topLevel=true -s builtIn=false -s description="$2"
+}
+step() { # flow, provider id or sub-flow name: prints the step's id, or nothing
+  local id provider name
+  while IFS=, read -r id provider name; do
+    if [ "$provider" = "$2" ] || [ "$name" = "$2" ]; then printf '%s' "$id"; return 0; fi
+  done < <("$kc" get "authentication/flows/$(path "$1")/executions" -r "$realm" --fields id,providerId,displayName --format csv --noquotes)
+}
+add() { # flow, provider id
+  [ -n "$(step "$1" "$2")" ] || "$kc" create "authentication/flows/$(path "$1")/executions/execution" -r "$realm" -s provider="$2"
+}
+require() { # flow, provider id or sub-flow name, requirement
+  local id
+  id=$(step "$1" "$2")
+  [ -n "$id" ] || { echo "flow $1 has no step $2" >&2; exit 1; }
+  printf '{"id":"%s","requirement":"%s"}' "$id" "$3" > /tmp/step.json
+  "$kc" update "authentication/flows/$(path "$1")/executions" -r "$realm" -f /tmp/step.json
+}
 
 # The first sign-in from a provider makes the account, or stops when the name
 # or the email is taken. Keycloak's stock flow would ask the person to review
 # a profile or to link accounts, and both let them type an identity.
-if ! "$kc" get authentication/flows -r "$realm" --fields alias --format csv --noquotes | grep -qx "$flow"; then
-  "$kc" create authentication/flows -r "$realm" -s alias="$flow" -s providerId=basic-flow -s topLevel=true -s builtIn=false \
-    -s description="Create the account, or stop when its name or email is taken"
-  "$kc" create "authentication/flows/${flow// /%20}/executions/execution" -r "$realm" -s provider=idp-create-user-if-unique
-fi
-execution=$("$kc" get "authentication/flows/${flow// /%20}/executions" -r "$realm" --fields id --format csv --noquotes | head -n 1)
-printf '{"id":"%s","requirement":"REQUIRED"}' "$execution" > /tmp/execution.json
-"$kc" update "authentication/flows/${flow// /%20}/executions" -r "$realm" -f /tmp/execution.json
+flow "$first" "Create the account, or stop when its name or email is taken"
+add "$first" idp-create-user-if-unique
+require "$first" idp-create-user-if-unique REQUIRED
 
-# One provider per pair of credentials in the environment.
-# trustEmail decides whether the provider's email counts as proven. Google says so
-# in its email_verified claim and Keycloak follows that claim. Keycloak's GitHub
-# provider takes the primary email without reading GitHub's "verified" field, so
-# an email from GitHub stays unproven here.
+# The sign-in page comes from Keycloak's password form, which also takes a
+# posted name and password. The step after it refuses everyone who came that
+# way. A sign-in through a provider ends at the provider and never reaches it.
+flow "$browser" "A session, or a provider. A typed password is refused"
+add "$browser" auth-cookie
+add "$browser" identity-provider-redirector
+[ -n "$(step "$browser" "$browser page")" ] ||
+  "$kc" create "authentication/flows/$(path "$browser")/executions/flow" -r "$realm" \
+    -s alias="$browser page" -s type=basic-flow -s provider=registration-page-form -s description="The sign-in page, then a refusal"
+add "$browser page" auth-username-password-form
+add "$browser page" deny-access-authenticator
+require "$browser" auth-cookie ALTERNATIVE
+require "$browser" identity-provider-redirector ALTERNATIVE
+require "$browser" "$browser page" ALTERNATIVE
+require "$browser page" auth-username-password-form REQUIRED
+require "$browser page" deny-access-authenticator REQUIRED
+"$kc" update "realms/$realm" -s browserFlow="$browser"
+
+# A signed-in person could ask for a required action by name (kc_action) and
+# set a password, a one-time code or a passkey. Every action is off.
+while IFS=, read -r action enabled default; do
+  [ "$enabled,$default" = false,false ] ||
+    "$kc" update "authentication/required-actions/$action" -r "$realm" -s enabled=false -s defaultAction=false
+done < <("$kc" get authentication/required-actions -r "$realm" --fields alias,enabled,defaultAction --format csv --noquotes)
+
+# No client trades a name and a password for a token.
+while IFS=, read -r id grants; do
+  [ "$grants" != true ] || "$kc" update "clients/$id" -r "$realm" -s directAccessGrantsEnabled=false
+done < <("$kc" get clients -r "$realm" --fields id,directAccessGrantsEnabled --format csv --noquotes)
+
+# One provider per pair of credentials in the environment. The settings go in
+# a file, so the client secret is not on a command line.
+#
+# trustEmail decides whether the provider's email counts as proven. Google
+# says so in its email_verified claim and Keycloak follows that claim.
+# Keycloak's GitHub provider takes the primary email without reading GitHub's
+# "verified" field, so an email from GitHub stays unproven here.
+text() { local v=${1//\\/\\\\}; printf '%s' "${v//\"/\\\"}"; }
 provider() { # alias, display name, client id, client secret, scope, place on the page, trust the email
-  [ -n "$3" ] || { echo "provider $1: no client id, left as it is"; return 0; }
-  "$kc" get "identity-provider/instances/$1" -r "$realm" --fields alias >/dev/null 2>&1 ||
-    "$kc" create identity-provider/instances -r "$realm" -s alias="$1" -s providerId="$1" -s config.clientId="$3" -s config.clientSecret="$4"
-  "$kc" update "identity-provider/instances/$1" -r "$realm" \
-    -s enabled=true -s displayName="$2" -s trustEmail="$7" -s storeToken=false \
-    -s firstBrokerLoginFlowAlias="$flow" \
-    -s config.clientId="$3" -s config.clientSecret="$4" -s config.defaultScope="$5" -s config.syncMode=IMPORT \
-    -s config.guiOrder="$6"
+  local at="identity-provider/instances/$1" exists=false
+  "$kc" get "$at" -r "$realm" --fields alias >/dev/null 2>&1 && exists=true
+  if [ -z "$3" ]; then
+    # Without credentials its button would lead to an error.
+    if $exists; then "$kc" update "$at" -r "$realm" -s enabled=false; fi
+    echo "provider $1: no client id, off"
+    return 0
+  fi
+  printf '{"alias":"%s","providerId":"%s","enabled":true,"displayName":"%s","trustEmail":%s,"storeToken":false,"firstBrokerLoginFlowAlias":"%s","config":{"clientId":"%s","clientSecret":"%s","defaultScope":"%s","syncMode":"IMPORT","guiOrder":"%s"}}' \
+    "$1" "$1" "$2" "$7" "$first" "$(text "$3")" "$(text "$4")" "$5" "$6" > /tmp/provider.json
+  $exists || "$kc" create identity-provider/instances -r "$realm" -f /tmp/provider.json
+  "$kc" update "$at" -r "$realm" -m -f /tmp/provider.json
+  rm -f /tmp/provider.json
 }
 provider google Google "${GOOGLE_CLIENT_ID:-}" "${GOOGLE_CLIENT_SECRET:-}" "openid email profile" 1 true
 provider github GitHub "${GITHUB_CLIENT_ID:-}" "${GITHUB_CLIENT_SECRET:-}" "user:email" 2 false

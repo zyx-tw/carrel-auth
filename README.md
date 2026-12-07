@@ -25,6 +25,7 @@
 cp .env.example .env    # fill in the secrets and the provider credentials
 docker compose up -d --wait db keycloak backup
 docker compose run --rm realm
+docker compose restart backup    # a first dump that holds the realm
 ```
 
 Keycloak listens on `127.0.0.1:8080`, and that port also serves the admin console and the master realm. Put a reverse proxy with TLS in front and pass only these paths through it:
@@ -60,7 +61,9 @@ sequenceDiagram
 
 - The image is Keycloak with the theme added: `theme/` is a [Keycloakify](https://www.keycloakify.dev) project, built into a jar in the first stage of the `Dockerfile`.
 - The first sign-in from a provider runs the flow `carrel first login`, which has one step: make the account if its name and email are free. Keycloak's own flow would offer to review a profile or to link accounts, and both let a person type an identity.
-- Keycloak sends a password form with the sign-in page. The theme does not draw it, and no account has a password.
+- Keycloak's sign-in page comes from its password form. The theme does not draw the form, and the flow `carrel browser` puts a refusal after it: a posted name and password is refused even when the password is right. A sign-in through a provider ends at the provider and never reaches that step.
+- Every required action is off, so a signed-in person cannot add a password, a one-time code or a passkey with `kc_action`. No client takes a password grant.
+- The stop page does not say which name or email is taken.
 
 ## Restore
 
@@ -106,4 +109,5 @@ bash deploy/smoke.sh         # the stack as deployed, with throwaway secrets
 - An account cannot link a second provider yet: one person who uses both gets the stop page on the second.
 - `realm/apply.sh` adds and updates. A setting removed from the script stays in the realm until someone removes it there.
 - The dumps stay on the same machine. Copy the backup directory elsewhere to survive the loss of the disk.
+- The name of a GitHub account is its login at the first sign-in. When that person renames their GitHub account and someone else takes the old login, the newcomer is stopped until an admin renames the first account.
 - An email from GitHub is recorded as not verified. Keycloak's GitHub provider takes the primary email without reading whether GitHub verified it.

@@ -55,7 +55,8 @@ services:
         - >-
           exec 3<>/dev/tcp/127.0.0.1/9000 &&
           printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
-          grep -q '"status": "UP"' <&3
+          read -r answer <&3 &&
+          case "$$answer" in *" 200 "*) true ;; *) false ;; esac
       interval: 10s
       timeout: 5s
       retries: 6
@@ -100,11 +101,17 @@ services:
         # A dump holds the realm's signing keys and the providers' client
         # secrets, so only the owner of the directory reads it.
         umask 077
+        set -o pipefail
+        # A dump is a backup when pg_dump reached its last line and the realm
+        # table is in it. Otherwise Keycloak has not filled the database yet,
+        # or the dump broke: try again soon.
+        whole() {
+          gzip -dc "$$1" | tail -n 5 | grep -c 'PostgreSQL database dump complete' > /dev/null &&
+            gzip -dc "$$1" | grep -c 'CREATE TABLE public.realm ' > /dev/null
+        }
         while true; do
           name=/backups/keycloak-$$(date -u +%Y%m%dT%H%M%SZ).sql.gz
-          # A dump with no realm table in it is not a backup: Keycloak has not
-          # filled the database yet, or the dump broke. Try again soon.
-          if pg_dump -h db -U keycloak keycloak | gzip > "$$name.part" && gzip -dc "$$name.part" | grep -c 'CREATE TABLE public.realm ' > /dev/null; then
+          if pg_dump -h db -U keycloak keycloak | gzip > "$$name.part" && whole "$$name.part"; then
             mv "$$name.part" "$$name"
             find /backups -name 'keycloak-*.sql.gz' -mtime +"$$KEEP_DAYS" -delete
             echo "backup written: $$name"

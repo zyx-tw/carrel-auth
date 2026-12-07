@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The image as deployed: compose.yaml with throwaway secrets, the realm applied
-# twice, then the sign-in page, the closed doors and a database dump. ci runs
+# twice, then the sign-in page, a sign-in through a stand-in provider, the
+# closed doors and a database dump. ci runs
 # it with the image loaded as ghcr.io/zyx-tw/carrel-auth:ci.
 set -euo pipefail
 trap 'docker compose logs --tail 80; docker compose --profile job down -v; rm -rf backups' EXIT
@@ -19,7 +20,7 @@ docker compose run --rm realm
 again=$(docker compose run --rm realm)
 grep -q 'realm carrel applied' <<<"$again"
 # Google's email counts as proven, GitHub's does not.
-trust=$(docker compose exec -T db psql -U keycloak -d keycloak -Atc 'select provider_alias, trust_email from identity_provider order by 1' | tr '\n' ' ')
+trust=$(docker compose exec -T db psql -U keycloak -d keycloak -Atc 'select provider_alias, trust_email from identity_provider order by 1' </dev/null | tr '\n' ' ')
 test "$trust" = 'github|f google|t '
 
 auth="$base/realms/carrel/protocol/openid-connect/auth?client_id=account-console&response_type=code&scope=openid&redirect_uri=$base/realms/carrel/account/&code_challenge=$(openssl rand -hex 32)&code_challenge_method=S256"
@@ -38,7 +39,20 @@ curl -fsS -o /dev/null "$base$script"
 # Nobody signs up or resets a password here.
 test "$(curl -s -o /dev/null -w '%{http_code}' "${auth/openid-connect\/auth/openid-connect/registrations}")" = 400
 reset=$(curl -s "$base/realms/carrel/login-actions/reset-credentials?client_id=account-console")
-! grep -q 'login-reset-password.ftl' <<<"$reset"
+if grep -q 'login-reset-password.ftl' <<<"$reset"; then echo 'the reset page is drawn' >&2; exit 1; fi
+
+# What the realm job set, read from the database: no required action is on,
+# no client takes a password grant, the sign-in flow is this repository's.
+sql() { docker compose exec -T db psql -U keycloak -d keycloak -Atc "$1" </dev/null; }
+test "$(sql "select count(*) from required_action_provider p join realm r on r.id = p.realm_id where r.name = 'carrel' and (p.enabled or p.default_action)")" = 0
+test "$(sql "select count(*) from client c join realm r on r.id = c.realm_id where r.name = 'carrel' and c.direct_access_grants_enabled")" = 0
+test "$(sql "select f.alias from realm r join authentication_flow f on f.id = r.browser_flow where r.name = 'carrel'")" = 'carrel browser'
+
+# The rule end to end: a realm stands in for the providers, a person signs in
+# through it, and every typed way in is refused.
+password=$(openssl rand -hex 12)
+docker compose run --rm -T -e BASE="$base" -e PASSWORD="$password" --entrypoint /bin/bash realm -s < deploy/smoke-standin.sh
+BASE="$base" PASSWORD="$password" python3 deploy/smoke-sign-in.py
 
 # A dump taken now holds the realm, and only its owner reads it. The backup
 # service is started again so the dump is newer than the realm job.
