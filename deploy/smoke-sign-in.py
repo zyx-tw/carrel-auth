@@ -74,16 +74,24 @@ def unescape(text):
     return html.unescape(text.replace("\\/", "/").replace("\\u0026", "&"))
 
 
+def through_provider(opener, body, person):
+    """From the sign-in page to the end, through the stand-in provider."""
+    link = re.search(r'(/realms/carrel/broker/standin/login\?[^"]+)', body).group(1)
+    status, url, body = follow(opener, BASE + unescape(link))
+    if not url.startswith(ACCOUNT):
+        # The provider asks who this is. With a session there it answers at once.
+        action = unescape(re.search(r'action="([^"]+)"', body).group(1))
+        status, url, body = follow(opener, action, {"username": person, "password": PASSWORD})
+    return url, body
+
+
 def sign_in(person):
-    """Through the stand-in provider. Returns the browser, the PKCE verifier and where it ended."""
+    """Returns the browser, the PKCE verifier and where it ended."""
     opener = browser()
     url, verifier = auth_url()
     status, url, body = follow(opener, url)
     assert page_of(body) == "login.ftl", (status, url)
-    link = re.search(r'(/realms/carrel/broker/standin/login\?[^"]+)', body).group(1)
-    status, url, body = follow(opener, BASE + unescape(link))
-    action = unescape(re.search(r'action="([^"]+)"', body).group(1))
-    status, url, body = follow(opener, action, {"username": person, "password": PASSWORD})
+    url, body = through_provider(opener, body, person)
     return opener, verifier, url, body
 
 
@@ -111,12 +119,16 @@ assert token["preferred_username"] == "ada" and token["email"] == "ada@example.t
 print("provider sign-in: account ada made, nothing typed")
 
 # Signed in, the person asks for each action that would add a way to sign in
-# or change who they are. None draws a page.
+# or change who they are. None draws its page.
 for action in ("UPDATE_PASSWORD", "CONFIGURE_TOTP", "webauthn-register", "webauthn-register-passwordless",
                "CONFIGURE_RECOVERY_AUTHN_CODES", "UPDATE_PROFILE", "UPDATE_EMAIL", "VERIFY_EMAIL",
                "delete_account", "idp_link:standin"):
     url, _ = auth_url("&kc_action=" + urllib.parse.quote(action))
     status, url, body = follow(opener, url)
+    if page_of(body) == "login.ftl":
+        # Keycloak wants a fresh sign-in before some actions, delete_account
+        # after one second. The person signs in again, and still gets no page.
+        url, body = through_provider(opener, body, "ada")
     assert page_of(body) is None and url.startswith(ACCOUNT), (action, status, url, page_of(body))
 print("required actions: none draws a page")
 
