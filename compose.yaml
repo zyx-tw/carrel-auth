@@ -30,7 +30,7 @@ services:
       start_interval: 1s
 
   keycloak:
-    image: ghcr.io/zyx-tw/carrel-auth:${CARREL_AUTH_VERSION:-latest}
+    image: ghcr.io/zyx-tw/carrel-auth:${CARREL_AUTH_VERSION:-main}
     restart: unless-stopped
     depends_on:
       db:
@@ -65,7 +65,7 @@ services:
 
   # Run after every deploy: docker compose run --rm realm
   realm:
-    image: ghcr.io/zyx-tw/carrel-auth:${CARREL_AUTH_VERSION:-latest}
+    image: ghcr.io/zyx-tw/carrel-auth:${CARREL_AUTH_VERSION:-main}
     profiles: [job]
     depends_on:
       keycloak:

@@ -41,3 +41,27 @@ A change to a page also needs screenshots at 1280 and 390 wide from `npm run dev
 - The script runs inside the Keycloak image, which has bash and `kcadm.sh` and no curl, jq or python.
 - Secrets come from the environment. Never print one and never commit `.env`.
 - `deploy/smoke-sign-in.py` signs in through a stand-in provider and then tries every typed way in. A change to a flow, a required action or a client adds its case there.
+
+## Deploy
+
+- The stack runs on VM 117 (`ssh compose`) in `/opt/carrel-auth`. Its `.env` (mode 600) holds the secrets and the providers' credentials. Keycloak's port there is 3180.
+- A merge to `main` ships through land (app `carrel-auth`): carrel-deployd on VM 117 runs `deploy/carrel-start.sh`, which sets `CARREL_AUTH_VERSION` to `sha-<commit>`, starts the stack, applies the realm and takes a dump. Wait for it with `golem-watch zyx-tw/carrel-auth <sha>`.
+- The public name is `auth.carrel.zyx.tw`: a Cloudflare A record (DNS only) to the gateway, and this block in the gateway's Caddyfile. Only the five paths go through; the admin console, the master realm and the account console answer 404.
+
+  ```
+  auth.carrel.zyx.tw {
+  	import access
+  	@public path /realms/carrel/.well-known/* /realms/carrel/protocol/* /realms/carrel/login-actions/* /realms/carrel/broker/* /resources/*
+  	handle @public {
+  		reverse_proxy <VM 117>:3180
+  	}
+  	handle {
+  		respond 404
+  	}
+  }
+  ```
+
+- The Proxmox firewall of VM 117 lets only the gateway reach port 3180.
+- There is no admin person. Admin work goes through `kcadm.sh` with the service account in `.env`: `docker compose run --rm --entrypoint /bin/bash realm` in `/opt/carrel-auth`. A change that should last goes into `realm/apply.sh` instead.
+- Dumps are in `/opt/carrel-auth/backups`. The off-machine copy is the daily Proxmox backup of VM 117.
+- After a deploy, check the live site: the sign-in page shows both buttons, and `https://auth.carrel.zyx.tw/admin/` answers 404.
