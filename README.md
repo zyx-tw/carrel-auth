@@ -67,6 +67,7 @@ sequenceDiagram
 - Brute force detection is off on purpose. No password opens anything, and with it on, two wrong passwords posted for a name would lock that person out of their provider sign-in.
 - The stop page does not say which name or email is taken.
 - Every new client gets the client scope `carrel`. It puts `groups` (full group paths, such as `/carrel-members`; Carrel strips the leading `/`), `carrel_username` and, in the access token only, the audience `carrel-mcp` into the tokens. A Carrel site reads them with `username_claim: carrel_username`, `admin_groups: ["carrel-admins"]` and `member_groups: ["carrel-members"]`.
+- The main site, `https://carrel.zyx.tw`, signs in with the client `carrel-mcp`: public, PKCE, one callback (`/oauth/callback`), Carrel's defaults for `client_id` and `audience`.
 - `carrel_username` is a user attribute that only an admin can see or set, and it must match `^[a-z0-9][a-z0-9._-]{0,63}$`. A provider's name can be an email, which is not a valid SSH principal, so the Carrel name is set by hand. The realm job removes every mapper on the Google and GitHub providers, so no provider claim can set it or a group.
 
 ## Restore

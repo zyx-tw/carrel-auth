@@ -76,6 +76,18 @@ out=$(docker compose run --rm realm)
 grep -q 'provider github: removed mapper' <<<"$out"
 test "$(sql "select count(*) from identity_provider_mapper m join realm r on r.id = m.realm_id where r.name = 'carrel'")" = 0
 
+# The main site's client, after a second realm run: public, the code flow
+# only, PKCE, one callback, and the carrel scope by default.
+main_client="from client c join realm r on r.id = c.realm_id where r.name = 'carrel' and c.client_id = 'carrel-mcp'"
+test "$(sql "select c.public_client, c.standard_flow_enabled, c.implicit_flow_enabled, c.direct_access_grants_enabled, c.service_accounts_enabled $main_client")" = 't|t|f|f|f'
+test "$(sql "select string_agg(u.value, ' ') from redirect_uris u where u.client_id = (select c.id $main_client)")" = 'https://carrel.zyx.tw/oauth/callback'
+test "$(sql "select a.value from client_attributes a where a.name = 'pkce.code.challenge.method' and a.client_id = (select c.id $main_client)")" = S256
+test "$(sql "select count(*) from client_scope_client l join client_scope s on s.id = l.scope_id where s.name = 'carrel' and l.default_scope and l.client_id = (select c.id $main_client)")" = 1
+# Another callback is refused at the start; without PKCE the code never comes.
+auth="$base/realms/carrel/protocol/openid-connect/auth?client_id=carrel-mcp&response_type=code&scope=openid"
+test "$(curl -s -o /dev/null -w '%{http_code}' "$auth&redirect_uri=https://evil.example/oauth/callback")" = 400
+curl -s -o /dev/null -w '%{redirect_url}' "$auth&redirect_uri=https://carrel.zyx.tw/oauth/callback" | grep -q 'error=invalid_request'
+
 admin <<'EOF'
 $kc create clients -r carrel -s clientId=carrel-smoke -s publicClient=true -s standardFlowEnabled=true \
   -s directAccessGrantsEnabled=false -s "redirectUris=[\"$BASE/realms/carrel/account/\"]" \
