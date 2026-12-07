@@ -114,7 +114,7 @@ $kc create clients -r carrel -s clientId=carrel-smoke -s publicClient=true -s st
   -s directAccessGrantsEnabled=false -s "redirectUris=[\"$BASE/realms/carrel/account/\"]" \
   -s 'attributes."pkce.code.challenge.method"=S256'
 EOF
-BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": null, "audience": []}' python3 deploy/smoke-sign-in.py
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": null, "audience": ["account"]}' python3 deploy/smoke-sign-in.py
 if admin <<'EOF' 2>/dev/null
 $kc update users/$id -r carrel -s 'attributes.carrel_username=["Ada@x"]'
 EOF
@@ -126,10 +126,10 @@ approve() { # account, name, site, members or admins or none
     sed "s|^account=<account name>; name=<carrel name>; site=main; to=.*|account=$1; name=$2; site=$3; to=$4|" | bash
 }
 test "$(approve ada ada main members)" = /carrel-members
-BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": ["/carrel-members"], "carrel_username": "ada", "audience": []}' python3 deploy/smoke-sign-in.py
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": ["/carrel-members"], "carrel_username": "ada", "audience": ["account"]}' python3 deploy/smoke-sign-in.py
 test "$(approve ada ada main admins)" = /carrel-admins
 test -z "$(approve ada ada main none)"
-BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": "ada", "audience": []}' python3 deploy/smoke-sign-in.py
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": "ada", "audience": ["account"]}' python3 deploy/smoke-sign-in.py
 
 # A lab's site (realm/labs): its own client and groups. Its token names
 # only its own client as the audience, the main site's only the main site:
@@ -144,9 +144,25 @@ BASE="$base" PASSWORD="$password" CLIENT=carrel-wiselab REDIRECT=https://carrel.
 BASE="$base" PASSWORD="$password" CLIENT=carrel-mcp REDIRECT=https://carrel.zyx.tw/oauth/callback \
   CLAIMS='{"groups": ["/labs/wiselab/members"], "carrel_username": "ada", "audience": ["carrel-mcp"]}' python3 deploy/smoke-sign-in.py
 # The main site's approval leaves the lab's group alone, and the other way round.
+signin() { # groups as JSON: the full group list ada's next token carries
+  BASE="$base" PASSWORD="$password" CLIENT=carrel-mcp REDIRECT=https://carrel.zyx.tw/oauth/callback \
+    CLAIMS="{\"groups\": $1, \"carrel_username\": \"ada\", \"audience\": [\"carrel-mcp\"]}" python3 deploy/smoke-sign-in.py
+}
 test "$(approve ada ada main members)" = /carrel-members
+signin '["/carrel-members", "/labs/wiselab/members"]'
 test -z "$(approve ada ada wiselab none)"
-test "$(approve ada ada main none)" = ''
+signin '["/carrel-members"]'
+test -z "$(approve ada ada main none)"
+signin null
+
+# A bad realm/labs stops the job before it changes anything.
+for labs in 'mcp https://evil.example' 'main https://evil.example' 'smoke https://evil.example' \
+  $'a https://a.example\na https://b.example' 'a https://a.example/x' 'A https://a.example'; do
+  if printf '%s\n' "$labs" | docker compose run --rm -T --entrypoint /bin/bash realm \
+    -c 'cat > /tmp/labs && CARREL_LABS=/tmp/labs bash /opt/carrel/realm/apply.sh' >/dev/null 2>&1
+  then echo "realm/labs accepted: $labs" >&2; exit 1; fi
+done
+test "$(sql "select string_agg(u.value, ' ') from redirect_uris u where u.client_id = (select c.id $main_client)")" = 'https://carrel.zyx.tw/oauth/callback'
 
 # A dump taken now holds the realm, and only its owner reads it. The backup
 # service is started again so the dump is newer than the realm job.

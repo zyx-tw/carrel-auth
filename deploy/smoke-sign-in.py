@@ -142,7 +142,8 @@ if os.environ.get("CLAIMS"):
     assert id_token.get("aud") in (CLIENT, [CLIENT]), id_token.get("aud")
     aud = token.get("aud")
     aud = aud if isinstance(aud, list) else [aud]
-    got = {"groups": token.get("groups"), "carrel_username": token.get("carrel_username"), "audience": sorted(a for a in aud if str(a).startswith("carrel"))}
+    groups = token.get("groups")
+    got = {"groups": sorted(groups) if groups else groups, "carrel_username": token.get("carrel_username"), "audience": sorted(a for a in aud if a)}
     assert got == json.loads(os.environ["CLAIMS"]), got
     print("carrel claims:", json.dumps(got))
     raise SystemExit(0)

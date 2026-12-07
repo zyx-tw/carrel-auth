@@ -7,6 +7,20 @@
 set -euo pipefail
 umask 077
 
+# realm/labs: each lab that runs its own Carrel site on this realm, its name
+# and its site's origin, one line each. Every line is checked before anything
+# changes. A lab cannot take the main site's client (mcp), its groups (main)
+# or the smoke test's client (smoke), nor be listed twice.
+names=() origins=()
+while read -r lab origin || [ -n "$lab" ]; do
+  case $lab in '' | '#'*) continue ;; esac
+  [[ $lab =~ ^[a-z][a-z0-9-]{0,30}$ ]] || { echo "realm/labs: $lab is no lab name" >&2; exit 1; }
+  case $lab in mcp | main | smoke) echo "realm/labs: $lab is reserved" >&2; exit 1 ;; esac
+  [[ " ${names[*]} " != *" $lab "* ]] || { echo "realm/labs: $lab is listed twice" >&2; exit 1; }
+  [[ $origin =~ ^https://[a-z0-9.-]+$ ]] || { echo "realm/labs: $origin is no https origin" >&2; exit 1; }
+  names+=("$lab") origins+=("$origin")
+done < "${CARREL_LABS:-$(dirname "$0")/labs}"
+
 realm=${CARREL_AUTH_REALM:-carrel}
 first="carrel first login"
 browser="carrel browser"
@@ -207,6 +221,8 @@ client_of() { # clientId: prints the client's id, or nothing
 }
 # A Carrel site's client. The site's own OAuth proxy signs members in with
 # this public client, with PKCE: the code comes back only to its callback.
+# No role scope: a token for a site carries no realm or account role, so it
+# opens nothing but Carrel (not the account console of the person).
 # An empty flow override falls back to the realm's flows, which refuse a
 # typed password; no device or CIBA grant. Carrel checks that a token names
 # this client (OIDCConfig.ClientID) and carries its id as the audience
@@ -214,7 +230,7 @@ client_of() { # clientId: prints the client's id, or nothing
 # site receives is no use at another.
 site_client() { # clientId, name, origin
   local client
-  printf '{"clientId":"%s","name":"%s","enabled":true,"publicClient":true,"protocol":"openid-connect","standardFlowEnabled":true,"implicitFlowEnabled":false,"directAccessGrantsEnabled":false,"serviceAccountsEnabled":false,"redirectUris":["%s/oauth/callback"],"webOrigins":["%s"],"authenticationFlowBindingOverrides":{"browser":"","direct_grant":""},"attributes":{"pkce.code.challenge.method":"S256","oauth2.device.authorization.grant.enabled":"false","oidc.ciba.grant.enabled":"false"}}' \
+  printf '{"clientId":"%s","name":"%s","enabled":true,"publicClient":true,"protocol":"openid-connect","standardFlowEnabled":true,"implicitFlowEnabled":false,"directAccessGrantsEnabled":false,"serviceAccountsEnabled":false,"fullScopeAllowed":false,"redirectUris":["%s/oauth/callback"],"webOrigins":["%s"],"authenticationFlowBindingOverrides":{"browser":"","direct_grant":""},"attributes":{"pkce.code.challenge.method":"S256","oauth2.device.authorization.grant.enabled":"false","oidc.ciba.grant.enabled":"false"}}' \
     "$1" "$2" "$3" "$3" > /tmp/client.json
   client=$(client_of "$1")
   if [ -n "$client" ]; then "$kc" update "clients/$client" -r "$realm" -f /tmp/client.json; else "$kc" create clients -r "$realm" -f /tmp/client.json; fi
@@ -230,27 +246,26 @@ site_client() { # clientId, name, origin
 # The main site, carrel.zyx.tw.
 site_client carrel-mcp Carrel https://carrel.zyx.tw
 
-# Each lab that runs its own Carrel site on this realm, one line of
-# realm/labs each: its name and its site's origin. The lab gets the client
+# Each lab of realm/labs gets the client
 # carrel-<name> and the groups /labs/<name>/admins and /labs/<name>/members,
 # which mean nothing to the main site or to another lab.
-child() { # parent group id, name: prints the subgroup's id, made if missing
+child() { # parent group id, parent path, name: prints the subgroup's id, made if missing
   local id
-  id=$(id_of "groups/$1/children" "$2")
-  [ -n "$id" ] || "$kc" create "groups/$1/children" -r "$realm" -s name="$2" >/dev/null
-  id_of "groups/$1/children" "$2"
+  # By path: listing the children would page at 10.
+  id=$("$kc" get "group-by-path/$2/$3" -r "$realm" --fields id --format csv --noquotes 2>/dev/null || true)
+  [ -n "$id" ] || { "$kc" create "groups/$1/children" -r "$realm" -s name="$3" >/dev/null
+    id=$("$kc" get "group-by-path/$2/$3" -r "$realm" --fields id --format csv --noquotes); }
+  printf '%s' "$id"
 }
 group labs
 labs=$(id_of groups labs)
-while read -r lab origin; do
-  case $lab in '' | '#'*) continue ;; esac
-  [[ $lab =~ ^[a-z][a-z0-9-]{0,30}$ ]] || { echo "realm/labs: $lab is no lab name" >&2; exit 1; }
-  [[ $origin =~ ^https://[a-z0-9.-]+$ ]] || { echo "realm/labs: $origin is no https origin" >&2; exit 1; }
-  site_client "carrel-$lab" "Carrel ($lab)" "$origin"
-  at=$(child "$labs" "$lab")
-  child "$at" admins >/dev/null
-  child "$at" members >/dev/null
-done < "$(dirname "$0")/labs"
+for i in "${!names[@]}"; do
+  lab=${names[$i]}
+  site_client "carrel-$lab" "Carrel ($lab)" "${origins[$i]}"
+  at=$(child "$labs" labs "$lab")
+  child "$at" "labs/$lab" admins >/dev/null
+  child "$at" "labs/$lab" members >/dev/null
+done
 
 # The audience was once a mapper of the carrel scope, so every client's
 # token carried carrel-mcp. Each client has its own now.

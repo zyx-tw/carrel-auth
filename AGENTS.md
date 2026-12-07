@@ -75,7 +75,9 @@ EOF
 
 ## Add a lab
 
-A lab that runs its own Carrel site signs in here too. Add a line to `realm/labs` with the lab's name and its site's origin, and deploy: the realm job makes the client `carrel-<lab>`, which sends the code back only to `<origin>/oauth/callback`, and the lab's 2 groups. The lab runs `carrel-setup` with `--issuer <CARREL_AUTH_URL>/realms/carrel --client-id carrel-<lab> --username-claim carrel_username --admin-group labs/<lab>/admins --member-group labs/<lab>/members`. Its tokens carry `carrel-<lab>` as the audience and as `azp`, so the main site and other labs refuse them.
+A lab that runs its own Carrel site signs in here too. Add a line to `realm/labs` with the lab's name and its site's origin, and deploy: the realm job makes the client `carrel-<lab>`, which sends the code back only to `<origin>/oauth/callback`, and the lab's 2 groups. The lab runs `carrel-setup` (v0.47.0 or later) with `--issuer <CARREL_AUTH_URL>/realms/carrel --client-id carrel-<lab> --username-claim carrel_username --admin-group labs/<lab>/admins --member-group labs/<lab>/members`. Its tokens carry `carrel-<lab>` as the audience and as `azp`, so the main site and other labs refuse them.
+
+To remove a lab, delete its line and deploy, then delete the client `carrel-<lab>` and the group `/labs/<lab>` in the admin console: the realm job does not delete them, so until then the lab's site still signs people in.
 
 ## Deploy
 
