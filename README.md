@@ -111,4 +111,4 @@ bash deploy/smoke.sh         # the stack as deployed, with throwaway secrets
 - `realm/apply.sh` adds and updates. A setting removed from the script stays in the realm until someone removes it there.
 - The dumps stay on the same machine. Copy the backup directory elsewhere to survive the loss of the disk.
 - The name of a GitHub account is its login at the first sign-in. When that person renames their GitHub account and someone else takes the old login, the newcomer is stopped until an admin renames the first account.
-- An email from GitHub is recorded as not verified. Keycloak's GitHub provider takes the primary email without reading whether GitHub verified it.
+- An email from GitHub is recorded as not verified. Keycloak's GitHub provider takes the primary email without reading whether GitHub verified it. The first account to arrive with an email holds it: when someone else's GitHub account carried your email first, your own sign-in is stopped until an admin removes that account.
