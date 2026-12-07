@@ -47,6 +47,8 @@ sql() { docker compose exec -T db psql -U keycloak -d keycloak -Atc "$1" </dev/n
 test "$(sql "select count(*) from required_action_provider p join realm r on r.id = p.realm_id where r.name = 'carrel' and (p.enabled or p.default_action)")" = 0
 test "$(sql "select count(*) from client c join realm r on r.id = c.realm_id where r.name = 'carrel' and c.direct_access_grants_enabled")" = 0
 test "$(sql "select f.alias from realm r join authentication_flow f on f.id = r.browser_flow where r.name = 'carrel'")" = 'carrel browser'
+test "$(sql "select f.alias from realm r join authentication_flow f on f.id = r.direct_grant_flow where r.name = 'carrel'")" = 'carrel password grant'
+test "$(sql "select f.alias from realm r join realm_attribute a on a.realm_id = r.id and a.name = 'firstBrokerLoginFlowId' join authentication_flow f on f.id = a.value where r.name = 'carrel'")" = 'carrel first login'
 
 # The rule end to end: a realm stands in for the providers, a person signs in
 # through it, and every typed way in is refused.

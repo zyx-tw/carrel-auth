@@ -10,6 +10,7 @@ umask 077
 realm=${CARREL_AUTH_REALM:-carrel}
 first="carrel first login"
 browser="carrel browser"
+grant="carrel password grant"
 kc=/opt/keycloak/bin/kcadm.sh
 export KCADM_CONFIG=${KCADM_CONFIG:-/tmp/kcadm.config}
 
@@ -25,12 +26,15 @@ done
 "$kc" get "realms/$realm" --fields realm >/dev/null 2>&1 || "$kc" create realms -s realm="$realm" -s enabled=true
 
 # No sign-up form, no password reset, no edits to the name a provider gave.
+# Brute force detection stays off: no password opens anything here, and with it
+# on, two posts of a wrong password would lock a person out of their provider
+# sign-in too, for anyone who knows their name.
 "$kc" update "realms/$realm" \
   -s displayName="${CARREL_AUTH_NAME:-Carrel}" -s loginTheme=carrel -s internationalizationEnabled=false \
   -s registrationAllowed=false -s resetPasswordAllowed=false -s rememberMe=false \
   -s registrationEmailAsUsername=false -s editUsernameAllowed=false \
   -s loginWithEmailAllowed=false -s duplicateEmailsAllowed=false -s verifyEmail=false \
-  -s bruteForceProtected=true -s sslRequired=external
+  -s bruteForceProtected=false -s sslRequired=external
 "$kc" update users/profile -r "$realm" -f /opt/carrel/realm/profile.json >/dev/null
 
 # Flows are made step by step, and a step is added only when it is missing, so
@@ -80,7 +84,15 @@ require "$browser" identity-provider-redirector ALTERNATIVE
 require "$browser" "$browser page" ALTERNATIVE
 require "$browser page" auth-username-password-form REQUIRED
 require "$browser page" deny-access-authenticator REQUIRED
-"$kc" update "realms/$realm" -s browserFlow="$browser"
+
+# A token for a name and a password: refused for every client, also one made
+# later with the grant switched on.
+flow "$grant" "No name and password is traded for a token"
+add "$grant" deny-access-authenticator
+require "$grant" deny-access-authenticator REQUIRED
+
+# A provider added later without a flow of its own gets this one too.
+"$kc" update "realms/$realm" -s browserFlow="$browser" -s directGrantFlow="$grant" -s firstBrokerLoginFlow="$first"
 
 # A signed-in person could ask for a required action by name (kc_action) and
 # set a password, a one-time code or a passkey. Every action is off.

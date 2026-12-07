@@ -143,9 +143,7 @@ assert not has_code(url) and page_of(body) == "error.ftl", (url, page_of(body))
 assert "ada@example.test" not in body, "the stop page names the email"
 print("same email from another person: stopped")
 
-# No client trades a name and a password for a token. This comes before the
-# password form below: a failed sign-in locks the account for a minute, and a
-# locked account is refused for that reason instead.
+# No client trades a name and a password for a token.
 for client in ("admin-cli", "account-console"):
     status, _, body = fetch(browser(), BASE + "/realms/carrel/protocol/openid-connect/token", {
         "grant_type": "password", "client_id": client, "username": "typed", "password": PASSWORD,
@@ -153,14 +151,28 @@ for client in ("admin-cli", "account-console"):
     assert status == 400 and json.loads(body)["error"] == "unauthorized_client", (client, status, body)
 print("password grant: refused")
 
-# The password form the theme does not draw still answers a POST. The right
-# password is refused, and a wrong one gets the sign-in page again. Run twice
-# within a minute, the first of these finds the account locked and fails.
-for password, page in ((PASSWORD, "error.ftl"), ("wrong-" + PASSWORD, "login.ftl")):
+
+def post_password(person, password):
+    """Posts to the password form the theme does not draw."""
     opener = browser()
     url, _ = auth_url()
     status, url, body = follow(opener, url)
     action = unescape(re.search(r'"loginAction": *"([^"]+)"', body).group(1))
-    status, url, body = follow(opener, action, {"username": "typed", "password": password})
-    assert not has_code(url) and page_of(body) == page, (password == PASSWORD, status, url, page_of(body))
+    status, url, body = follow(opener, action, {"username": person, "password": password})
+    assert not has_code(url), (person, url)
+    return page_of(body)
+
+
+# The form still answers a POST. The right password is refused, and a wrong
+# one gets the sign-in page again.
+assert post_password("typed", PASSWORD) == "error.ftl"
+assert post_password("typed", "wrong-" + PASSWORD) == "login.ftl"
 print("typed password: refused")
+
+# Wrong passwords posted for someone else's name do not lock that person out
+# of their provider sign-in.
+for guess in ("guess-0", "guess-1", "guess-2"):
+    assert post_password("ada", guess) == "login.ftl"
+opener, verifier, url, body = sign_in("ada")
+assert has_code(url), (url, page_of(body))
+print("wrong passwords for ada: ada still signs in")

@@ -62,7 +62,8 @@ sequenceDiagram
 - The image is Keycloak with the theme added: `theme/` is a [Keycloakify](https://www.keycloakify.dev) project, built into a jar in the first stage of the `Dockerfile`.
 - The first sign-in from a provider runs the flow `carrel first login`, which has one step: make the account if its name and email are free. Keycloak's own flow would offer to review a profile or to link accounts, and both let a person type an identity.
 - Keycloak's sign-in page comes from its password form. The theme does not draw the form, and the flow `carrel browser` puts a refusal after it: a posted name and password is refused even when the password is right. A sign-in through a provider ends at the provider and never reaches that step.
-- Every required action is off, so a signed-in person cannot add a password, a one-time code or a passkey with `kc_action`. No client takes a password grant.
+- Every required action is off, so a signed-in person cannot add a password, a one-time code or a passkey with `kc_action`. No client takes a password grant, and the realm's grant flow refuses one from a client made later.
+- Brute force detection is off on purpose. No password opens anything, and with it on, two wrong passwords posted for a name would lock that person out of their provider sign-in.
 - The stop page does not say which name or email is taken.
 
 ## Restore
