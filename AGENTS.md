@@ -44,32 +44,38 @@ A change to a page also needs screenshots at 1280 and 390 wide from `npm run dev
 
 ## Approve a person
 
-Signing in only makes an account. To let a person use a Carrel site that trusts this realm, an admin gives them a Carrel name and puts them in exactly one group: `carrel-members`, or `carrel-admins` for an admin. Run this in `/opt/carrel-auth` on VM 117. `deploy/smoke.sh` runs this same block:
+Signing in only makes an account. To let a person use a Carrel site that trusts this realm, an admin gives them a Carrel name and puts them in exactly one group of that site: its members, or its admins for an admin. The main site's groups are `carrel-members` and `carrel-admins`; a lab in `realm/labs` has `labs/<lab>/members` and `labs/<lab>/admins`, which count only at that lab's site. Run this in `/opt/carrel-auth` on VM 117. `deploy/smoke.sh` runs this same block:
 
 ```sh
 docker compose run --rm -T --entrypoint /bin/bash realm -s <<'EOF'
 set -euo pipefail
-account=<account name>; name=<carrel name>; to=carrel-members   # or carrel-admins, or none
+account=<account name>; name=<carrel name>; site=main; to=members   # site: main or a lab such as wiselab; to: members, admins or none
 kc=/opt/keycloak/bin/kcadm.sh; export KCADM_CONFIG=/tmp/k
 $kc config credentials --server http://keycloak:8080 --realm master --client "$KC_BOOTSTRAP_ADMIN_CLIENT_ID" --secret "$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" >/dev/null 2>&1
-group() { $kc get groups -r carrel --fields id,name --format csv --noquotes | while IFS=, read -r i n; do if [ "$n" = "$1" ]; then echo "$i"; fi; done; }
+case $site in main) base=carrel- ;; *) base=labs/$site/ ;; esac
+group() { $kc get "group-by-path/$1" -r carrel --fields id --format csv --noquotes 2>/dev/null || true; }
 id=$($kc get users -r carrel -q exact=true -q username="$account" --fields id --format csv --noquotes)
-members=$(group carrel-members); admins=$(group carrel-admins); target=
-[ "$to" = none ] || target=$(group "$to")
+members=$(group "${base}members"); admins=$(group "${base}admins"); target=
+case $to in members) target=$members ;; admins) target=$admins ;; none) ;; *) echo "to is members, admins or none" >&2; exit 1 ;; esac
 [ -n "$id" ] || { echo "no account $account" >&2; exit 1; }
-[ -n "$members" ] && [ -n "$admins" ] && { [ "$to" = none ] || [ -n "$target" ]; } || { echo "no group $to" >&2; exit 1; }
+[ -n "$members" ] && [ -n "$admins" ] && { [ "$to" = none ] || [ -n "$target" ]; } || { echo "no groups for site $site" >&2; exit 1; }
 # The name first: a name Keycloak refuses leaves the groups as they were.
 [ -z "$target" ] || $kc update users/$id -r carrel -s "attributes.carrel_username=[\"$name\"]"
 for g in $members $admins; do $kc delete users/$id/groups/$g -r carrel; done
 [ -z "$target" ] || $kc update users/$id/groups/$target -r carrel -n
-$kc get users/$id/groups -r carrel --fields path --format csv --noquotes   # the one group, or nothing
+# The one group of this site, or nothing.
+$kc get users/$id/groups -r carrel --fields path --format csv --noquotes | grep "^/$base" || true
 EOF
 ```
 
-- To promote or demote, run it again with the other group: it removes both groups before adding one.
-- To take access away, run it with `to=none`: it removes both groups and prints nothing. The person's next token has no group, and Carrel refuses it. A token already issued stays valid until it expires.
-- The Carrel name becomes the person's name and SSH principal on Carrel. Check that no other account has it: Keycloak does not keep it unique.
+- To promote or demote, run it again with the other group: it removes both groups of the site before adding one.
+- To take access away, run it with `to=none`: it removes both groups of the site and prints nothing. The person's next token has no group of that site, and its Carrel refuses it. A token already issued stays valid until it expires. Groups of other sites stay.
+- The Carrel name is one per person, the same at every site: it becomes the person's name and SSH principal on Carrel. Check that no other account has it: Keycloak does not keep it unique.
 - Group membership and names are data, not code: never write a person's account name or email into this repository, an issue or a pull request.
+
+## Add a lab
+
+A lab that runs its own Carrel site signs in here too. Add a line to `realm/labs` with the lab's name and its site's origin, and deploy: the realm job makes the client `carrel-<lab>`, which sends the code back only to `<origin>/oauth/callback`, and the lab's 2 groups. The lab runs `carrel-setup` with `--issuer <CARREL_AUTH_URL>/realms/carrel --client-id carrel-<lab> --username-claim carrel_username --admin-group labs/<lab>/admins --member-group labs/<lab>/members`. Its tokens carry `carrel-<lab>` as the audience and as `azp`, so the main site and other labs refuse them.
 
 ## Deploy
 
