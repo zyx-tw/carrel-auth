@@ -56,6 +56,48 @@ password=$(openssl rand -hex 12)
 docker compose run --rm -T -e BASE="$base" -e PASSWORD="$password" --entrypoint /bin/bash realm -s < deploy/smoke-standin.sh
 BASE="$base" PASSWORD="$password" python3 deploy/smoke-sign-in.py
 
+# The Carrel claims, through a client made now, as a Carrel site's would be:
+# none until an admin approves ada (Carrel refuses a token without groups),
+# then the group and the Carrel name. A
+# name outside the SSH principal pattern is refused.
+admin() { # a kcadm script on stdin, run inside the image
+  { printf '%s\n' 'set -euo pipefail; kc=/opt/keycloak/bin/kcadm.sh; export KCADM_CONFIG=/tmp/k' \
+      '$kc config credentials --server http://keycloak:8080 --realm master --client "$KC_BOOTSTRAP_ADMIN_CLIENT_ID" --secret "$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" >/dev/null 2>&1' \
+      'id=$($kc get users -r carrel -q exact=true -q username=ada --fields id --format csv --noquotes)'
+    cat; } | docker compose run --rm -T -e BASE="$base" --entrypoint /bin/bash realm -s
+}
+# A mapper on a provider could write carrel_username from the provider's
+# claims. The realm job removes every one.
+admin <<'EOF'
+$kc create identity-provider/instances/github/mappers -r carrel -s name=planted -s identityProviderAlias=github \
+  -s identityProviderMapper=github-user-attribute-mapper -s config.jsonField=login -s config.userAttribute=carrel_username -s config.syncMode=FORCE
+EOF
+out=$(docker compose run --rm realm)
+grep -q 'provider github: removed mapper' <<<"$out"
+test "$(sql "select count(*) from identity_provider_mapper m join realm r on r.id = m.realm_id where r.name = 'carrel'")" = 0
+
+admin <<'EOF'
+$kc create clients -r carrel -s clientId=carrel-smoke -s publicClient=true -s standardFlowEnabled=true \
+  -s directAccessGrantsEnabled=false -s "redirectUris=[\"$BASE/realms/carrel/account/\"]" \
+  -s 'attributes."pkce.code.challenge.method"=S256'
+EOF
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": null, "carrel-mcp audience": true}' python3 deploy/smoke-sign-in.py
+if admin <<'EOF' 2>/dev/null
+$kc update users/$id -r carrel -s 'attributes.carrel_username=["Ada@x"]'
+EOF
+then echo 'a Carrel name outside the pattern was taken' >&2; exit 1; fi
+# The approval block from AGENTS.md, as an admin runs it: approve, promote,
+# take access away. Each run prints the groups ada is left in.
+approve() { # account, name, group or none
+  sed -n '/^## Approve a person/,/^## /p' AGENTS.md | sed -n '/^```sh$/,/^```$/p' | sed '1d;$d' |
+    sed "s|^account=<account name>; name=<carrel name>; to=.*|account=$1; name=$2; to=$3|" | bash
+}
+test "$(approve ada ada carrel-members)" = /carrel-members
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": ["/carrel-members"], "carrel_username": "ada", "carrel-mcp audience": true}' python3 deploy/smoke-sign-in.py
+test "$(approve ada ada carrel-admins)" = /carrel-admins
+test -z "$(approve ada ada none)"
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": "ada", "carrel-mcp audience": true}' python3 deploy/smoke-sign-in.py
+
 # A dump taken now holds the realm, and only its owner reads it. The backup
 # service is started again so the dump is newer than the realm job.
 docker compose exec -T backup sh -c 'rm -f /backups/keycloak-*' </dev/null

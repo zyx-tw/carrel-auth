@@ -1,7 +1,9 @@
 """Signs in the way a browser does and checks the realm's rule end to end.
 
 deploy/smoke.sh runs it after deploy/smoke-standin.sh: BASE is the stack's
-address, PASSWORD the one the rig gave its accounts.
+address, PASSWORD the one the rig gave its accounts. With CLAIMS set it only
+signs ada in through CLIENT and compares the access token's Carrel claims
+with CLAIMS, a JSON object.
 """
 
 import base64
@@ -17,6 +19,7 @@ import urllib.request
 
 BASE = os.environ["BASE"]
 PASSWORD = os.environ["PASSWORD"]
+CLIENT = os.environ.get("CLIENT", "account-console")
 ACCOUNT = BASE + "/realms/carrel/account/"
 
 
@@ -59,7 +62,7 @@ def auth_url(extra=""):
     verifier = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     query = urllib.parse.urlencode({
-        "client_id": "account-console", "response_type": "code", "scope": "openid",
+        "client_id": CLIENT, "response_type": "code", "scope": "openid",
         "redirect_uri": ACCOUNT, "code_challenge": challenge, "code_challenge_method": "S256",
     })
     return f"{BASE}/realms/carrel/protocol/openid-connect/auth?{query}{extra}", verifier
@@ -98,17 +101,49 @@ def sign_in(person):
 def claims(opener, verifier, url):
     code = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["code"][0]
     status, _, body = fetch(opener, BASE + "/realms/carrel/protocol/openid-connect/token", {
-        "grant_type": "authorization_code", "client_id": "account-console", "code": code,
+        "grant_type": "authorization_code", "client_id": CLIENT, "code": code,
         "redirect_uri": ACCOUNT, "code_verifier": verifier,
     })
     assert status == 200, body
-    payload = json.loads(body)["id_token"].split(".")[1]
+    return decode(json.loads(body)["id_token"])
+
+
+def decode(jwt):
+    payload = jwt.split(".")[1]
     return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+
+
+def tokens(opener, verifier, url):
+    """The access token, which is what a Carrel site verifies, and the ID token."""
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["code"][0]
+    status, _, body = fetch(opener, BASE + "/realms/carrel/protocol/openid-connect/token", {
+        "grant_type": "authorization_code", "client_id": CLIENT, "code": code,
+        "redirect_uri": ACCOUNT, "code_verifier": verifier,
+    })
+    assert status == 200, body
+    body = json.loads(body)
+    return decode(body["access_token"]), decode(body["id_token"])
 
 
 def has_code(url):
     return url.startswith(ACCOUNT) and "code=" in url
 
+
+if os.environ.get("CLAIMS"):
+    # What a Carrel site reads: the groups and the name an admin gave, and
+    # nothing for a person nobody approved.
+    opener, verifier, url, body = sign_in("ada")
+    assert has_code(url), (url, page_of(body))
+    token, id_token = tokens(opener, verifier, url)
+    # The ID token is for the client alone: a client that checks its own id
+    # as the audience refuses one that names another.
+    assert id_token.get("aud") in (CLIENT, [CLIENT]), id_token.get("aud")
+    aud = token.get("aud")
+    aud = aud if isinstance(aud, list) else [aud]
+    got = {"groups": token.get("groups"), "carrel_username": token.get("carrel_username"), "carrel-mcp audience": "carrel-mcp" in aud}
+    assert got == json.loads(os.environ["CLAIMS"]), got
+    print("carrel claims:", json.dumps(got))
+    raise SystemExit(0)
 
 # A first sign-in through a provider makes the account with the provider's
 # name and email, and asks for nothing.

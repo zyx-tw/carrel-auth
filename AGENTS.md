@@ -42,6 +42,35 @@ A change to a page also needs screenshots at 1280 and 390 wide from `npm run dev
 - Secrets come from the environment. Never print one and never commit `.env`.
 - `deploy/smoke-sign-in.py` signs in through a stand-in provider and then tries every typed way in. A change to a flow, a required action or a client adds its case there.
 
+## Approve a person
+
+Signing in only makes an account. To let a person use a Carrel site that trusts this realm, an admin gives them a Carrel name and puts them in exactly one group: `carrel-members`, or `carrel-admins` for an admin. Run this in `/opt/carrel-auth` on VM 117. `deploy/smoke.sh` runs this same block:
+
+```sh
+docker compose run --rm -T --entrypoint /bin/bash realm -s <<'EOF'
+set -euo pipefail
+account=<account name>; name=<carrel name>; to=carrel-members   # or carrel-admins, or none
+kc=/opt/keycloak/bin/kcadm.sh; export KCADM_CONFIG=/tmp/k
+$kc config credentials --server http://keycloak:8080 --realm master --client "$KC_BOOTSTRAP_ADMIN_CLIENT_ID" --secret "$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" >/dev/null 2>&1
+group() { $kc get groups -r carrel --fields id,name --format csv --noquotes | while IFS=, read -r i n; do if [ "$n" = "$1" ]; then echo "$i"; fi; done; }
+id=$($kc get users -r carrel -q exact=true -q username="$account" --fields id --format csv --noquotes)
+members=$(group carrel-members); admins=$(group carrel-admins); target=
+[ "$to" = none ] || target=$(group "$to")
+[ -n "$id" ] || { echo "no account $account" >&2; exit 1; }
+[ -n "$members" ] && [ -n "$admins" ] && { [ "$to" = none ] || [ -n "$target" ]; } || { echo "no group $to" >&2; exit 1; }
+# The name first: a name Keycloak refuses leaves the groups as they were.
+[ -z "$target" ] || $kc update users/$id -r carrel -s "attributes.carrel_username=[\"$name\"]"
+for g in $members $admins; do $kc delete users/$id/groups/$g -r carrel; done
+[ -z "$target" ] || $kc update users/$id/groups/$target -r carrel -n
+$kc get users/$id/groups -r carrel --fields path --format csv --noquotes   # the one group, or nothing
+EOF
+```
+
+- To promote or demote, run it again with the other group: it removes both groups before adding one.
+- To take access away, run it with `to=none`: it removes both groups and prints nothing. The person's next token has no group, and Carrel refuses it. A token already issued stays valid until it expires.
+- The Carrel name becomes the person's name and SSH principal on Carrel. Check that no other account has it: Keycloak does not keep it unique.
+- Group membership and names are data, not code: never write a person's account name or email into this repository, an issue or a pull request.
+
 ## Deploy
 
 - The stack runs on VM 117 (`ssh compose`) in `/opt/carrel-auth`. Its `.env` (mode 600) holds the secrets and the providers' credentials. Keycloak's port there is 3180.
