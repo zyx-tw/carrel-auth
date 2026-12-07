@@ -72,9 +72,36 @@ admin <<'EOF'
 $kc create identity-provider/instances/github/mappers -r carrel -s name=planted -s identityProviderAlias=github \
   -s identityProviderMapper=github-user-attribute-mapper -s config.jsonField=login -s config.userAttribute=carrel_username -s config.syncMode=FORCE
 EOF
+# A main-site client left in a bad state: the built-in browser flow (which
+# takes a typed password), the device grant on, the carrel scope optional.
+# The realm job brings it back.
+admin <<'EOF'
+c=$($kc get clients -r carrel -q clientId=carrel-mcp --fields id --format csv --noquotes)
+$kc update clients/$c -r carrel -s 'redirectUris=["https://evil.example/*"]' -s 'attributes."oauth2.device.authorization.grant.enabled"=true'
+f=$($kc get authentication/flows -r carrel --fields id,alias --format csv --noquotes | while IFS=, read -r i a; do if [ "$a" = browser ]; then echo "$i"; fi; done)
+$kc update clients/$c -r carrel -s "authenticationFlowBindingOverrides.browser=$f"
+s=$($kc get client-scopes -r carrel --fields id,name --format csv --noquotes | while IFS=, read -r i n; do if [ "$n" = carrel ]; then echo "$i"; fi; done)
+$kc delete clients/$c/default-client-scopes/$s -r carrel
+$kc update clients/$c/optional-client-scopes/$s -r carrel
+EOF
 out=$(docker compose run --rm realm)
 grep -q 'provider github: removed mapper' <<<"$out"
 test "$(sql "select count(*) from identity_provider_mapper m join realm r on r.id = m.realm_id where r.name = 'carrel'")" = 0
+
+# The main site's client, after a second realm run: public, the code flow
+# only, PKCE, one callback, and the carrel scope by default.
+main_client="from client c join realm r on r.id = c.realm_id where r.name = 'carrel' and c.client_id = 'carrel-mcp'"
+test "$(sql "select c.public_client, c.standard_flow_enabled, c.implicit_flow_enabled, c.direct_access_grants_enabled, c.service_accounts_enabled $main_client")" = 't|t|f|f|f'
+test "$(sql "select string_agg(u.value, ' ') from redirect_uris u where u.client_id = (select c.id $main_client)")" = 'https://carrel.zyx.tw/oauth/callback'
+test "$(sql "select a.value from client_attributes a where a.name = 'pkce.code.challenge.method' and a.client_id = (select c.id $main_client)")" = S256
+test "$(sql "select count(*) from client_scope_client l join client_scope s on s.id = l.scope_id where s.name = 'carrel' and l.default_scope and l.client_id = (select c.id $main_client)")" = 1
+test "$(sql "select count(*) from client_scope_client l join client_scope s on s.id = l.scope_id where s.name = 'carrel' and not l.default_scope and l.client_id = (select c.id $main_client)")" = 0
+test "$(sql "select count(*) from client_auth_flow_bindings b where b.client_id = (select c.id $main_client)")" = 0
+test "$(sql "select a.value from client_attributes a where a.name = 'oauth2.device.authorization.grant.enabled' and a.client_id = (select c.id $main_client)")" = false
+# Another callback is refused at the start; without PKCE the code never comes.
+auth="$base/realms/carrel/protocol/openid-connect/auth?client_id=carrel-mcp&response_type=code&scope=openid"
+test "$(curl -s -o /dev/null -w '%{http_code}' "$auth&redirect_uri=https://evil.example/oauth/callback")" = 400
+curl -s -o /dev/null -w '%{redirect_url}' "$auth&redirect_uri=https://carrel.zyx.tw/oauth/callback" | grep -q 'error=invalid_request'
 
 admin <<'EOF'
 $kc create clients -r carrel -s clientId=carrel-smoke -s publicClient=true -s standardFlowEnabled=true \

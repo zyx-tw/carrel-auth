@@ -194,4 +194,27 @@ mapper carrel_username oidc-usermodel-attribute-mapper '"user.attribute":"carrel
 mapper audience oidc-audience-mapper "\"included.custom.audience\":\"${CARREL_AUDIENCE:-carrel-mcp}\"" false
 [ -n "$(id_of default-default-client-scopes carrel)" ] || "$kc" update "default-default-client-scopes/$scope" -r "$realm"
 
+# The main site, carrel.zyx.tw. Its own OAuth proxy signs members in with
+# this public client, with PKCE: the code comes back only to its callback.
+# An empty flow override falls back to the realm's flows, which refuse a
+# typed password; no device or CIBA grant.
+# Carrel checks that a token names this client (OIDCConfig.ClientID).
+main=https://carrel.zyx.tw
+client_of() { # clientId: prints the client's id, or nothing
+  local id cid
+  while IFS=, read -r id cid; do
+    if [ "$cid" = "$1" ]; then printf '%s' "$id"; return 0; fi
+  done < <("$kc" get clients -r "$realm" --fields id,clientId --format csv --noquotes)
+  return 0
+}
+printf '{"clientId":"carrel-mcp","name":"Carrel","enabled":true,"publicClient":true,"protocol":"openid-connect","standardFlowEnabled":true,"implicitFlowEnabled":false,"directAccessGrantsEnabled":false,"serviceAccountsEnabled":false,"redirectUris":["%s/oauth/callback"],"webOrigins":["%s"],"authenticationFlowBindingOverrides":{"browser":"","direct_grant":""},"attributes":{"pkce.code.challenge.method":"S256","oauth2.device.authorization.grant.enabled":"false","oidc.ciba.grant.enabled":"false"}}' \
+  "$main" "$main" > /tmp/client.json
+client=$(client_of carrel-mcp)
+if [ -n "$client" ]; then "$kc" update "clients/$client" -r "$realm" -f /tmp/client.json; else "$kc" create clients -r "$realm" -f /tmp/client.json; fi
+rm -f /tmp/client.json
+client=$(client_of carrel-mcp)
+# Keycloak skips adding a scope the client already has as optional.
+[ -z "$(id_of "clients/$client/optional-client-scopes" carrel)" ] || "$kc" delete "clients/$client/optional-client-scopes/$scope" -r "$realm"
+[ -n "$(id_of "clients/$client/default-client-scopes" carrel)" ] || "$kc" update "clients/$client/default-client-scopes/$scope" -r "$realm"
+
 echo "realm $realm applied"
