@@ -56,6 +56,33 @@ password=$(openssl rand -hex 12)
 docker compose run --rm -T -e BASE="$base" -e PASSWORD="$password" --entrypoint /bin/bash realm -s < deploy/smoke-standin.sh
 BASE="$base" PASSWORD="$password" python3 deploy/smoke-sign-in.py
 
+# The Carrel claims, through a client made now, as a Carrel site's would be:
+# none until an admin approves ada (Carrel refuses a token without groups),
+# then the group and the Carrel name. A
+# name outside the SSH principal pattern is refused.
+admin() { # a kcadm script on stdin, run inside the image
+  { printf '%s\n' 'set -euo pipefail; kc=/opt/keycloak/bin/kcadm.sh; export KCADM_CONFIG=/tmp/k' \
+      '$kc config credentials --server http://keycloak:8080 --realm master --client "$KC_BOOTSTRAP_ADMIN_CLIENT_ID" --secret "$KC_BOOTSTRAP_ADMIN_CLIENT_SECRET" >/dev/null 2>&1' \
+      'id=$($kc get users -r carrel -q exact=true -q username=ada --fields id --format csv --noquotes)'
+    cat; } | docker compose run --rm -T -e BASE="$base" --entrypoint /bin/bash realm -s
+}
+admin <<'EOF'
+$kc create clients -r carrel -s clientId=carrel-smoke -s publicClient=true -s standardFlowEnabled=true \
+  -s directAccessGrantsEnabled=false -s "redirectUris=[\"$BASE/realms/carrel/account/\"]" \
+  -s 'attributes."pkce.code.challenge.method"=S256'
+EOF
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": null}' python3 deploy/smoke-sign-in.py
+if admin <<'EOF' 2>/dev/null
+$kc update users/$id -r carrel -s 'attributes.carrel_username=["Ada@x"]'
+EOF
+then echo 'a Carrel name outside the pattern was taken' >&2; exit 1; fi
+admin <<'EOF'
+group=$($kc get groups -r carrel --fields id,name --format csv --noquotes | while IFS=, read -r i n; do [ "$n" = carrel-members ] && echo "$i"; done)
+$kc update users/$id/groups/$group -r carrel -n
+$kc update users/$id -r carrel -s 'attributes.carrel_username=["ada"]'
+EOF
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": ["carrel-members"], "carrel_username": "ada"}' python3 deploy/smoke-sign-in.py
+
 # A dump taken now holds the realm, and only its owner reads it. The backup
 # service is started again so the dump is newer than the realm job.
 docker compose exec -T backup sh -c 'rm -f /backups/keycloak-*' </dev/null

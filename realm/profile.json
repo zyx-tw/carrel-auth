@@ -31,6 +31,15 @@
       "validations": { "length": { "max": 255 }, "person-name-prohibited-characters": {} },
       "permissions": { "view": ["admin", "user"], "edit": ["admin"] },
       "multivalued": false
+    },
+    {
+      "name": "carrel_username",
+      "displayName": "Carrel name",
+      "validations": {
+        "pattern": { "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$", "error-message": "A Carrel name is 1 to 64 of a-z, 0-9, dot, dash and underscore, starting with a letter or digit." }
+      },
+      "permissions": { "view": ["admin"], "edit": ["admin"] },
+      "multivalued": false
     }
   ],
   "groups": [
