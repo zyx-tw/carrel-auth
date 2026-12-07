@@ -97,6 +97,9 @@ services:
       - /bin/sh
       - -c
       - |
+        # A dump holds the realm's signing keys and the providers' client
+        # secrets, so only the owner of the directory reads it.
+        umask 077
         while true; do
           name=/backups/keycloak-$$(date -u +%Y%m%dT%H%M%SZ).sql.gz
           # A dump with no realm table in it is not a backup: Keycloak has not

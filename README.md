@@ -27,7 +27,17 @@ docker compose up -d --wait db keycloak backup
 docker compose run --rm realm
 ```
 
-Keycloak listens on `127.0.0.1:8080`. Put a reverse proxy with TLS in front, and pass only `/realms/carrel/` and `/resources/` through it, so the admin console stays off the public name.
+Keycloak listens on `127.0.0.1:8080`, and that port also serves the admin console and the master realm. Put a reverse proxy with TLS in front and pass only these paths through it:
+
+```
+/realms/carrel/.well-known/*
+/realms/carrel/protocol/*
+/realms/carrel/login-actions/*
+/realms/carrel/broker/*
+/resources/*
+```
+
+When the port is published on another address than `127.0.0.1`, let only the proxy reach it.
 
 Each provider needs an OAuth app whose callback is `<CARREL_AUTH_URL>/realms/carrel/broker/<google|github>/endpoint`.
 
@@ -51,6 +61,18 @@ sequenceDiagram
 - The image is Keycloak with the theme added: `theme/` is a [Keycloakify](https://www.keycloakify.dev) project, built into a jar in the first stage of the `Dockerfile`.
 - The first sign-in from a provider runs the flow `carrel first login`, which has one step: make the account if its name and email are free. Keycloak's own flow would offer to review a profile or to link accounts, and both let a person type an identity.
 - Keycloak sends a password form with the sign-in page. The theme does not draw it, and no account has a password.
+
+## Restore
+
+A dump loads into an empty database. With the stack stopped and the `db` volume new:
+
+```sh
+docker compose up -d --wait db
+gzip -dc backups/keycloak-<time>.sql.gz | docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U keycloak -d keycloak
+docker compose up -d --wait keycloak backup
+```
+
+The restored realm signs tokens with the same keys, so the sites that trust it keep working. A dump holds those keys and the providers' client secrets: keep every copy as you keep `.env`.
 
 ## Configure
 
@@ -84,3 +106,4 @@ bash deploy/smoke.sh         # the stack as deployed, with throwaway secrets
 - An account cannot link a second provider yet: one person who uses both gets the stop page on the second.
 - `realm/apply.sh` adds and updates. A setting removed from the script stays in the realm until someone removes it there.
 - The dumps stay on the same machine. Copy the backup directory elsewhere to survive the loss of the disk.
+- An email from GitHub is recorded as not verified. Keycloak's GitHub provider takes the primary email without reading whether GitHub verified it.

@@ -18,6 +18,9 @@ docker compose run --rm realm
 # A second run finds the realm as it left it.
 again=$(docker compose run --rm realm)
 grep -q 'realm carrel applied' <<<"$again"
+# Google's email counts as proven, GitHub's does not.
+trust=$(docker compose exec -T db psql -U keycloak -d keycloak -Atc 'select provider_alias, trust_email from identity_provider order by 1' | tr '\n' ' ')
+test "$trust" = 'github|f google|t '
 
 auth="$base/realms/carrel/protocol/openid-connect/auth?client_id=account-console&response_type=code&scope=openid&redirect_uri=$base/realms/carrel/account/&code_challenge=$(openssl rand -hex 32)&code_challenge_method=S256"
 page=$(curl -fsS "$auth")
@@ -37,8 +40,15 @@ test "$(curl -s -o /dev/null -w '%{http_code}' "${auth/openid-connect\/auth/open
 reset=$(curl -s "$base/realms/carrel/login-actions/reset-credentials?client_id=account-console")
 ! grep -q 'login-reset-password.ftl' <<<"$reset"
 
-# The first dump of the database is on disk and holds the realm.
-for _ in $(seq 90); do ls backups/keycloak-*.sql.gz >/dev/null 2>&1 && break; sleep 1; done
+# A dump taken now holds the realm, and only its owner reads it. The backup
+# service is started again so the dump is newer than the realm job.
+docker compose exec -T backup sh -c 'rm -f /backups/keycloak-*' </dev/null
+docker compose restart backup
+for _ in $(seq 90); do
+  docker compose exec -T backup sh -c 'ls /backups/keycloak-*.sql.gz' </dev/null >/dev/null 2>&1 && break
+  sleep 1
+done
 # grep reads to the end: with pipefail, grep -q would stop early and fail the pipe.
-test "$(gzip -dc backups/keycloak-*.sql.gz | grep -c 'carrel first login')" -ge 1
+test "$(docker compose exec -T backup sh -c 'gzip -dc /backups/keycloak-*.sql.gz' </dev/null | grep -c 'carrel first login')" -ge 1
+test "$(docker compose exec -T backup sh -c 'stat -c %a /backups/keycloak-*.sql.gz' </dev/null)" = 600
 echo smoke ok
