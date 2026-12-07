@@ -2,8 +2,8 @@
 
 deploy/smoke.sh runs it after deploy/smoke-standin.sh: BASE is the stack's
 address, PASSWORD the one the rig gave its accounts. With CLAIMS set it only
-signs ada in through CLIENT and compares the access token's Carrel claims
-with CLAIMS, a JSON object.
+signs ada in through CLIENT (back to REDIRECT, when set) and compares the
+access token's Carrel claims with CLAIMS, a JSON object.
 """
 
 import base64
@@ -20,7 +20,9 @@ import urllib.request
 BASE = os.environ["BASE"]
 PASSWORD = os.environ["PASSWORD"]
 CLIENT = os.environ.get("CLIENT", "account-console")
-ACCOUNT = BASE + "/realms/carrel/account/"
+# Where the code goes back: the account console, or a site's callback that
+# is never fetched (the code is read off the redirect).
+ACCOUNT = os.environ.get("REDIRECT") or BASE + "/realms/carrel/account/"
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -140,7 +142,8 @@ if os.environ.get("CLAIMS"):
     assert id_token.get("aud") in (CLIENT, [CLIENT]), id_token.get("aud")
     aud = token.get("aud")
     aud = aud if isinstance(aud, list) else [aud]
-    got = {"groups": token.get("groups"), "carrel_username": token.get("carrel_username"), "carrel-mcp audience": "carrel-mcp" in aud}
+    groups = token.get("groups")
+    got = {"groups": sorted(groups) if groups else groups, "carrel_username": token.get("carrel_username"), "audience": sorted(a for a in aud if a)}
     assert got == json.loads(os.environ["CLAIMS"]), got
     print("carrel claims:", json.dumps(got))
     raise SystemExit(0)

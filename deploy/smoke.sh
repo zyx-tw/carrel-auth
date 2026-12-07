@@ -49,6 +49,7 @@ test "$(sql "select count(*) from client c join realm r on r.id = c.realm_id whe
 test "$(sql "select f.alias from realm r join authentication_flow f on f.id = r.browser_flow where r.name = 'carrel'")" = 'carrel browser'
 test "$(sql "select f.alias from realm r join authentication_flow f on f.id = r.direct_grant_flow where r.name = 'carrel'")" = 'carrel password grant'
 test "$(sql "select f.alias from realm r join realm_attribute a on a.realm_id = r.id and a.name = 'firstBrokerLoginFlowId' join authentication_flow f on f.id = a.value where r.name = 'carrel'")" = 'carrel first login'
+test "$(sql "select access_code_lifespan from realm where name = 'carrel'")" = 300
 
 # The rule end to end: a realm stands in for the providers, a person signs in
 # through it, and every typed way in is refused.
@@ -83,6 +84,8 @@ $kc update clients/$c -r carrel -s "authenticationFlowBindingOverrides.browser=$
 s=$($kc get client-scopes -r carrel --fields id,name --format csv --noquotes | while IFS=, read -r i n; do if [ "$n" = carrel ]; then echo "$i"; fi; done)
 $kc delete clients/$c/default-client-scopes/$s -r carrel
 $kc update clients/$c/optional-client-scopes/$s -r carrel
+$kc create client-scopes/$s/protocol-mappers/models -r carrel -s name=audience -s protocol=openid-connect -s protocolMapper=oidc-audience-mapper \
+  -s 'config."included.custom.audience"=carrel-mcp' -s 'config."access.token.claim"=true'
 EOF
 out=$(docker compose run --rm realm)
 grep -q 'provider github: removed mapper' <<<"$out"
@@ -97,6 +100,9 @@ test "$(sql "select a.value from client_attributes a where a.name = 'pkce.code.c
 test "$(sql "select count(*) from client_scope_client l join client_scope s on s.id = l.scope_id where s.name = 'carrel' and l.default_scope and l.client_id = (select c.id $main_client)")" = 1
 test "$(sql "select count(*) from client_scope_client l join client_scope s on s.id = l.scope_id where s.name = 'carrel' and not l.default_scope and l.client_id = (select c.id $main_client)")" = 0
 test "$(sql "select count(*) from client_auth_flow_bindings b where b.client_id = (select c.id $main_client)")" = 0
+# The audience is the client's own mapper; the old one on the shared scope is gone.
+test "$(sql "select count(*) from protocol_mapper m join client_scope s on s.id = m.client_scope_id where s.name = 'carrel' and m.name = 'audience'")" = 0
+test "$(sql "select m.protocol_mapper_name from protocol_mapper m where m.name = 'audience' and m.client_id = (select c.id $main_client)")" = oidc-audience-mapper
 test "$(sql "select a.value from client_attributes a where a.name = 'oauth2.device.authorization.grant.enabled' and a.client_id = (select c.id $main_client)")" = false
 # Another callback is refused at the start; without PKCE the code never comes.
 auth="$base/realms/carrel/protocol/openid-connect/auth?client_id=carrel-mcp&response_type=code&scope=openid"
@@ -108,22 +114,55 @@ $kc create clients -r carrel -s clientId=carrel-smoke -s publicClient=true -s st
   -s directAccessGrantsEnabled=false -s "redirectUris=[\"$BASE/realms/carrel/account/\"]" \
   -s 'attributes."pkce.code.challenge.method"=S256'
 EOF
-BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": null, "carrel-mcp audience": true}' python3 deploy/smoke-sign-in.py
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": null, "audience": ["account"]}' python3 deploy/smoke-sign-in.py
 if admin <<'EOF' 2>/dev/null
 $kc update users/$id -r carrel -s 'attributes.carrel_username=["Ada@x"]'
 EOF
 then echo 'a Carrel name outside the pattern was taken' >&2; exit 1; fi
 # The approval block from AGENTS.md, as an admin runs it: approve, promote,
 # take access away. Each run prints the groups ada is left in.
-approve() { # account, name, group or none
+approve() { # account, name, site, members or admins or none
   sed -n '/^## Approve a person/,/^## /p' AGENTS.md | sed -n '/^```sh$/,/^```$/p' | sed '1d;$d' |
-    sed "s|^account=<account name>; name=<carrel name>; to=.*|account=$1; name=$2; to=$3|" | bash
+    sed "s|^account=<account name>; name=<carrel name>; site=main; to=.*|account=$1; name=$2; site=$3; to=$4|" | bash
 }
-test "$(approve ada ada carrel-members)" = /carrel-members
-BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": ["/carrel-members"], "carrel_username": "ada", "carrel-mcp audience": true}' python3 deploy/smoke-sign-in.py
-test "$(approve ada ada carrel-admins)" = /carrel-admins
-test -z "$(approve ada ada none)"
-BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": "ada", "carrel-mcp audience": true}' python3 deploy/smoke-sign-in.py
+test "$(approve ada ada main members)" = /carrel-members
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": ["/carrel-members"], "carrel_username": "ada", "audience": ["account"]}' python3 deploy/smoke-sign-in.py
+test "$(approve ada ada main admins)" = /carrel-admins
+test -z "$(approve ada ada main none)"
+BASE="$base" PASSWORD="$password" CLIENT=carrel-smoke CLAIMS='{"groups": null, "carrel_username": "ada", "audience": ["account"]}' python3 deploy/smoke-sign-in.py
+
+# A lab's site (realm/labs): its own client and groups. Its token names
+# only its own client as the audience, the main site's only the main site:
+# a token one site receives is refused at another (Carrel checks aud and azp).
+lab_client="from client c join realm r on r.id = c.realm_id where r.name = 'carrel' and c.client_id = 'carrel-wiselab'"
+test "$(sql "select c.public_client, c.standard_flow_enabled, c.implicit_flow_enabled, c.direct_access_grants_enabled, c.service_accounts_enabled $lab_client")" = 't|t|f|f|f'
+test "$(sql "select string_agg(u.value, ' ') from redirect_uris u where u.client_id = (select c.id $lab_client)")" = 'https://carrel.wiselabtw.com/oauth/callback'
+test "$(sql "select a.value from client_attributes a where a.name = 'pkce.code.challenge.method' and a.client_id = (select c.id $lab_client)")" = S256
+test "$(approve ada ada wiselab members)" = /labs/wiselab/members
+BASE="$base" PASSWORD="$password" CLIENT=carrel-wiselab REDIRECT=https://carrel.wiselabtw.com/oauth/callback \
+  CLAIMS='{"groups": ["/labs/wiselab/members"], "carrel_username": "ada", "audience": ["carrel-wiselab"]}' python3 deploy/smoke-sign-in.py
+BASE="$base" PASSWORD="$password" CLIENT=carrel-mcp REDIRECT=https://carrel.zyx.tw/oauth/callback \
+  CLAIMS='{"groups": ["/labs/wiselab/members"], "carrel_username": "ada", "audience": ["carrel-mcp"]}' python3 deploy/smoke-sign-in.py
+# The main site's approval leaves the lab's group alone, and the other way round.
+signin() { # groups as JSON: the full group list ada's next token carries
+  BASE="$base" PASSWORD="$password" CLIENT=carrel-mcp REDIRECT=https://carrel.zyx.tw/oauth/callback \
+    CLAIMS="{\"groups\": $1, \"carrel_username\": \"ada\", \"audience\": [\"carrel-mcp\"]}" python3 deploy/smoke-sign-in.py
+}
+test "$(approve ada ada main members)" = /carrel-members
+signin '["/carrel-members", "/labs/wiselab/members"]'
+test -z "$(approve ada ada wiselab none)"
+signin '["/carrel-members"]'
+test -z "$(approve ada ada main none)"
+signin null
+
+# A bad realm/labs stops the job before it changes anything.
+for labs in 'mcp https://evil.example' 'main https://evil.example' 'smoke https://evil.example' \
+  $'a https://a.example\na https://b.example' 'a https://a.example/x' 'A https://a.example'; do
+  if printf '%s\n' "$labs" | docker compose run --rm -T --entrypoint /bin/bash realm \
+    -c 'cat > /tmp/labs && CARREL_LABS=/tmp/labs bash /opt/carrel/realm/apply.sh' >/dev/null 2>&1
+  then echo "realm/labs accepted: $labs" >&2; exit 1; fi
+done
+test "$(sql "select string_agg(u.value, ' ') from redirect_uris u where u.client_id = (select c.id $main_client)")" = 'https://carrel.zyx.tw/oauth/callback'
 
 # A dump taken now holds the realm, and only its owner reads it. The backup
 # service is started again so the dump is newer than the realm job.

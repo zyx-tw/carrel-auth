@@ -7,6 +7,20 @@
 set -euo pipefail
 umask 077
 
+# realm/labs: each lab that runs its own Carrel site on this realm, its name
+# and its site's origin, one line each. Every line is checked before anything
+# changes. A lab cannot take the main site's client (mcp), its groups (main)
+# or the smoke test's client (smoke), nor be listed twice.
+names=() origins=()
+while read -r lab origin || [ -n "$lab" ]; do
+  case $lab in '' | '#'*) continue ;; esac
+  [[ $lab =~ ^[a-z][a-z0-9-]{0,30}$ ]] || { echo "realm/labs: $lab is no lab name" >&2; exit 1; }
+  case $lab in mcp | main | smoke) echo "realm/labs: $lab is reserved" >&2; exit 1 ;; esac
+  [[ " ${names[*]} " != *" $lab "* ]] || { echo "realm/labs: $lab is listed twice" >&2; exit 1; }
+  [[ $origin =~ ^https://[a-z0-9.-]+$ ]] || { echo "realm/labs: $origin is no https origin" >&2; exit 1; }
+  names+=("$lab") origins+=("$origin")
+done < "${CARREL_LABS:-$(dirname "$0")/labs}"
+
 realm=${CARREL_AUTH_REALM:-carrel}
 first="carrel first login"
 browser="carrel browser"
@@ -92,7 +106,10 @@ add "$grant" deny-access-authenticator
 require "$grant" deny-access-authenticator REQUIRED
 
 # A provider added later without a flow of its own gets this one too.
-"$kc" update "realms/$realm" -s browserFlow="$browser" -s directGrantFlow="$grant" -s firstBrokerLoginFlow="$first"
+# A code lives 5 minutes, not 1: a Carrel site redeems it only after the person
+# has answered its consent page. It stays single use and needs PKCE.
+"$kc" update "realms/$realm" -s browserFlow="$browser" -s directGrantFlow="$grant" -s firstBrokerLoginFlow="$first" \
+  -s accessCodeLifespan=300
 
 # A signed-in person could ask for a required action by name (kc_action) and
 # set a password, a one-time code or a passkey. Every action is off.
@@ -178,7 +195,11 @@ scope=$(scope_id carrel)
 "$kc" update "client-scopes/$scope" -r "$realm" -s description="Groups and the Carrel name, for Carrel sites" \
   -s 'attributes."include.in.token.scope"=true'
 mapper() { # name, protocol mapper, extra config as JSON members, in the ID token (default true)
-  local at="client-scopes/$scope/protocol-mappers/models" id
+  mapper_at "client-scopes/$scope/protocol-mappers/models" "$@"
+}
+mapper_at() { # mapper list, then the arguments of mapper
+  local at=$1 id
+  shift
   id=$(id_of "$at" "$1")
   printf '{%s"name":"%s","protocol":"openid-connect","protocolMapper":"%s","config":{%s,"id.token.claim":"%s","access.token.claim":"true","userinfo.token.claim":"true","introspection.token.claim":"true"}}' \
     "${id:+\"id\":\"$id\",}" "$1" "$2" "$3" "${4:-true}" > /tmp/mapper.json
@@ -189,17 +210,8 @@ mapper() { # name, protocol mapper, extra config as JSON members, in the ID toke
 # subgroup elsewhere that happens to be named carrel-admins does not.
 mapper groups oidc-group-membership-mapper '"claim.name":"groups","full.path":"true"'
 mapper carrel_username oidc-usermodel-attribute-mapper '"user.attribute":"carrel_username","claim.name":"carrel_username","jsonType.label":"String"'
-# Carrel accepts only access tokens for its audience (OIDCConfig.Audience).
-# Not in the ID token: another client checks that its own id is the audience.
-mapper audience oidc-audience-mapper "\"included.custom.audience\":\"${CARREL_AUDIENCE:-carrel-mcp}\"" false
 [ -n "$(id_of default-default-client-scopes carrel)" ] || "$kc" update "default-default-client-scopes/$scope" -r "$realm"
 
-# The main site, carrel.zyx.tw. Its own OAuth proxy signs members in with
-# this public client, with PKCE: the code comes back only to its callback.
-# An empty flow override falls back to the realm's flows, which refuse a
-# typed password; no device or CIBA grant.
-# Carrel checks that a token names this client (OIDCConfig.ClientID).
-main=https://carrel.zyx.tw
 client_of() { # clientId: prints the client's id, or nothing
   local id cid
   while IFS=, read -r id cid; do
@@ -207,14 +219,57 @@ client_of() { # clientId: prints the client's id, or nothing
   done < <("$kc" get clients -r "$realm" --fields id,clientId --format csv --noquotes)
   return 0
 }
-printf '{"clientId":"carrel-mcp","name":"Carrel","enabled":true,"publicClient":true,"protocol":"openid-connect","standardFlowEnabled":true,"implicitFlowEnabled":false,"directAccessGrantsEnabled":false,"serviceAccountsEnabled":false,"redirectUris":["%s/oauth/callback"],"webOrigins":["%s"],"authenticationFlowBindingOverrides":{"browser":"","direct_grant":""},"attributes":{"pkce.code.challenge.method":"S256","oauth2.device.authorization.grant.enabled":"false","oidc.ciba.grant.enabled":"false"}}' \
-  "$main" "$main" > /tmp/client.json
-client=$(client_of carrel-mcp)
-if [ -n "$client" ]; then "$kc" update "clients/$client" -r "$realm" -f /tmp/client.json; else "$kc" create clients -r "$realm" -f /tmp/client.json; fi
-rm -f /tmp/client.json
-client=$(client_of carrel-mcp)
-# Keycloak skips adding a scope the client already has as optional.
-[ -z "$(id_of "clients/$client/optional-client-scopes" carrel)" ] || "$kc" delete "clients/$client/optional-client-scopes/$scope" -r "$realm"
-[ -n "$(id_of "clients/$client/default-client-scopes" carrel)" ] || "$kc" update "clients/$client/default-client-scopes/$scope" -r "$realm"
+# A Carrel site's client. The site's own OAuth proxy signs members in with
+# this public client, with PKCE: the code comes back only to its callback.
+# No role scope: a token for a site carries no realm or account role, so it
+# opens nothing but Carrel (not the account console of the person).
+# An empty flow override falls back to the realm's flows, which refuse a
+# typed password; no device or CIBA grant. Carrel checks that a token names
+# this client (OIDCConfig.ClientID) and carries its id as the audience
+# (OIDCConfig.Audience): the audience is the client's own, so a token one
+# site receives is no use at another.
+site_client() { # clientId, name, origin
+  local client
+  printf '{"clientId":"%s","name":"%s","enabled":true,"publicClient":true,"protocol":"openid-connect","standardFlowEnabled":true,"implicitFlowEnabled":false,"directAccessGrantsEnabled":false,"serviceAccountsEnabled":false,"fullScopeAllowed":false,"redirectUris":["%s/oauth/callback"],"webOrigins":["%s"],"authenticationFlowBindingOverrides":{"browser":"","direct_grant":""},"attributes":{"pkce.code.challenge.method":"S256","oauth2.device.authorization.grant.enabled":"false","oidc.ciba.grant.enabled":"false"}}' \
+    "$1" "$2" "$3" "$3" > /tmp/client.json
+  client=$(client_of "$1")
+  if [ -n "$client" ]; then "$kc" update "clients/$client" -r "$realm" -f /tmp/client.json; else "$kc" create clients -r "$realm" -f /tmp/client.json; fi
+  rm -f /tmp/client.json
+  client=$(client_of "$1")
+  # Keycloak skips adding a scope the client already has as optional.
+  [ -z "$(id_of "clients/$client/optional-client-scopes" carrel)" ] || "$kc" delete "clients/$client/optional-client-scopes/$scope" -r "$realm"
+  [ -n "$(id_of "clients/$client/default-client-scopes" carrel)" ] || "$kc" update "clients/$client/default-client-scopes/$scope" -r "$realm"
+  # Not in the ID token: there, the audience is the client alone.
+  mapper_at "clients/$client/protocol-mappers/models" audience oidc-audience-mapper "\"included.client.audience\":\"$1\"" false
+}
+
+# The main site, carrel.zyx.tw.
+site_client carrel-mcp Carrel https://carrel.zyx.tw
+
+# Each lab of realm/labs gets the client
+# carrel-<name> and the groups /labs/<name>/admins and /labs/<name>/members,
+# which mean nothing to the main site or to another lab.
+child() { # parent group id, parent path, name: prints the subgroup's id, made if missing
+  local id
+  # By path: listing the children would page at 10.
+  id=$("$kc" get "group-by-path/$2/$3" -r "$realm" --fields id --format csv --noquotes 2>/dev/null || true)
+  [ -n "$id" ] || { "$kc" create "groups/$1/children" -r "$realm" -s name="$3" >/dev/null
+    id=$("$kc" get "group-by-path/$2/$3" -r "$realm" --fields id --format csv --noquotes); }
+  printf '%s' "$id"
+}
+group labs
+labs=$(id_of groups labs)
+for i in "${!names[@]}"; do
+  lab=${names[$i]}
+  site_client "carrel-$lab" "Carrel ($lab)" "${origins[$i]}"
+  at=$(child "$labs" labs "$lab")
+  child "$at" "labs/$lab" admins >/dev/null
+  child "$at" "labs/$lab" members >/dev/null
+done
+
+# The audience was once a mapper of the carrel scope, so every client's
+# token carried carrel-mcp. Each client has its own now.
+old=$(id_of "client-scopes/$scope/protocol-mappers/models" audience)
+[ -z "$old" ] || "$kc" delete "client-scopes/$scope/protocol-mappers/models/$old" -r "$realm"
 
 echo "realm $realm applied"
