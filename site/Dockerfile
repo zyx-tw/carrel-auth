@@ -1,8 +1,8 @@
 # The Carrel main site: the carrel binary from a release, checked against
 # its SHA-256, with config.json. It runs no machines (no_machines).
 FROM debian:13-slim AS fetch
-ARG CARREL_VERSION=v0.51.0
-ARG CARREL_SHA256=50fffdbc13cbf5251c966591310c9a84bd91641db9af0f47b94a9122e6970500
+ARG CARREL_VERSION=v0.52.0
+ARG CARREL_SHA256=a7208410542f553bacf630bdec9292f6c4fe2b086f7b08e4983e8dc40317daef
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSLo /carrel.tar.gz "https://github.com/zyx-tw/carrel/releases/download/$CARREL_VERSION/carrel-$CARREL_VERSION-linux-amd64.tar.gz" \
   && echo "$CARREL_SHA256  /carrel.tar.gz" | sha256sum -c - \
