@@ -232,8 +232,8 @@ client_of() { # clientId: prints the client's id, or nothing
 # home page (carrel#1578): that one address is its post logout redirect URI.
 site_client() { # clientId, name, origin
   local client
-  printf '{"clientId":"%s","name":"%s","enabled":true,"publicClient":true,"protocol":"openid-connect","standardFlowEnabled":true,"implicitFlowEnabled":false,"directAccessGrantsEnabled":false,"serviceAccountsEnabled":false,"fullScopeAllowed":false,"redirectUris":["%s/oauth/callback"],"webOrigins":["%s"],"authenticationFlowBindingOverrides":{"browser":"","direct_grant":""},"attributes":{"pkce.code.challenge.method":"S256","oauth2.device.authorization.grant.enabled":"false","oidc.ciba.grant.enabled":"false","post.logout.redirect.uris":"%s/"}}' \
-    "$1" "$2" "$3" "$3" "$3" > /tmp/client.json
+  printf '{"clientId":"%s","name":"%s","enabled":true,"publicClient":true,"protocol":"openid-connect","standardFlowEnabled":true,"implicitFlowEnabled":false,"directAccessGrantsEnabled":false,"serviceAccountsEnabled":false,"fullScopeAllowed":false,"baseUrl":"%s/","redirectUris":["%s/oauth/callback"],"webOrigins":["%s"],"authenticationFlowBindingOverrides":{"browser":"","direct_grant":""},"attributes":{"pkce.code.challenge.method":"S256","oauth2.device.authorization.grant.enabled":"false","oidc.ciba.grant.enabled":"false","post.logout.redirect.uris":"%s/"}}' \
+    "$1" "$2" "$3" "$3" "$3" "$3" > /tmp/client.json
   client=$(client_of "$1")
   if [ -n "$client" ]; then "$kc" update "clients/$client" -r "$realm" -f /tmp/client.json; else "$kc" create clients -r "$realm" -f /tmp/client.json; fi
   rm -f /tmp/client.json
