@@ -28,7 +28,15 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
     }, []);
 
     // Keycloak's own scripts and styles are left out: this theme styles every page itself.
-    const { isReadyToRender } = useInitialize({ kcContext, doUseDefaultCss: false });
+    // A sign-in page left open in another tab notices when the person signs in
+    // elsewhere. Keycloak then sends that tab to restart its finished sign-in,
+    // which ends on "Cookie not found" (seen on iPhone Safari after GitHub).
+    // Send it to the site's home instead: the person is signed in there.
+    const home = (kcContext.client as { baseUrl?: string } | undefined)?.baseUrl;
+    const { isReadyToRender } = useInitialize({
+        kcContext: home ? { ...kcContext, url: { ...kcContext.url, ssoLoginInOtherTabsUrl: home } } : kcContext,
+        doUseDefaultCss: false
+    });
     if (!isReadyToRender) {
         return null;
     }
