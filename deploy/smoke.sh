@@ -97,6 +97,7 @@ main_client="from client c join realm r on r.id = c.realm_id where r.name = 'car
 test "$(sql "select c.public_client, c.standard_flow_enabled, c.implicit_flow_enabled, c.direct_access_grants_enabled, c.service_accounts_enabled $main_client")" = 't|t|f|f|f'
 test "$(sql "select string_agg(u.value, ' ') from redirect_uris u where u.client_id = (select c.id $main_client)")" = 'https://carrel.zyx.tw/oauth/callback'
 test "$(sql "select a.value from client_attributes a where a.name = 'pkce.code.challenge.method' and a.client_id = (select c.id $main_client)")" = S256
+test "$(sql "select a.value from client_attributes a where a.name = 'post.logout.redirect.uris' and a.client_id = (select c.id $main_client)")" = 'https://carrel.zyx.tw/'
 test "$(sql "select count(*) from client_scope_client l join client_scope s on s.id = l.scope_id where s.name = 'carrel' and l.default_scope and l.client_id = (select c.id $main_client)")" = 1
 test "$(sql "select count(*) from client_scope_client l join client_scope s on s.id = l.scope_id where s.name = 'carrel' and not l.default_scope and l.client_id = (select c.id $main_client)")" = 0
 test "$(sql "select count(*) from client_auth_flow_bindings b where b.client_id = (select c.id $main_client)")" = 0
