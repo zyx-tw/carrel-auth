@@ -1,8 +1,8 @@
 #!/bin/sh
 # carrel-deployd (from land) runs this from the release directory on every
 # deploy and rollback. It points the Compose stack in /opt/carrel-auth at the
-# images in VERSION (Keycloak and the main site), applies the realm, reports ready once Keycloak is healthy,
-# then follows its logs. The unit needs Type=notify and NotifyAccess=all.
+# main site's image in VERSION, reports ready once the site answers, then
+# follows its logs. The unit needs Type=notify and NotifyAccess=all.
 set -eu
 
 version=$(cat VERSION)
@@ -21,20 +21,15 @@ mv "$tmp" .env
 # Another stack on the VM may pull at the same moment, and containerd then
 # fails a commit now and then; a second try gets it.
 for try in 1 2 3; do
-  docker compose pull --quiet keycloak carrel && break
+  docker compose pull --quiet carrel && break
   [ "$try" = 3 ] && exit 1
   sleep 2
 done
-# Sign-in first, so a site that fails to start leaves the realm applied.
-# --remove-orphans stops a service a release no longer has; its volume stays.
-docker compose up -d --wait --remove-orphans db keycloak backup
-docker compose run --rm realm
-# The backup service dumps when it starts, then every 24 hours: started again
-# here, every deploy leaves a dump that holds the realm as just applied.
-docker compose restart backup
-# The main site. It is ready when it answers on its own name; a site that
-# does not answer fails the deploy, and the previous release comes back.
-docker compose up -d carrel
+# --remove-orphans stops a service a release no longer has (the retired
+# Keycloak, its database and its backup job); their volumes stay.
+docker compose up -d --remove-orphans carrel
+# The site is ready when it answers on its own name; a site that does not
+# answer fails the deploy, and the previous release comes back.
 bind=$(sed -n 's/^CARREL_SITE_BIND=//p' .env)
 port=$(sed -n 's/^CARREL_SITE_PORT=//p' .env)
 [ "$bind" = 0.0.0.0 ] && bind=127.0.0.1
@@ -45,4 +40,4 @@ for try in $(seq 30); do
   sleep 1
 done
 systemd-notify --ready
-exec docker compose logs -f --since 1s keycloak carrel
+exec docker compose logs -f --since 1s carrel
