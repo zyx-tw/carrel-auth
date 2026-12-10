@@ -79,6 +79,18 @@ A lab that runs its own Carrel site signs in here too. Add a line to `realm/labs
 
 To remove a lab, delete its line and deploy, then delete the client `carrel-<lab>` and the group `/labs/<lab>` in the admin console: the realm job does not delete them, so until then the lab's site still signs people in.
 
+## The main site's sign-in
+
+The main site (`carrel.zyx.tw`) signs its operators in with Carrel accounts, not with this realm (zyx-tw/carrel#1680). Its only account is `root`, an admin. It has no sign-in until root has a password, so set one right after the first deploy that drops `issuer`, and again to change it. In `/opt/carrel-auth` on VM 117, the command reads the password on stdin:
+
+```sh
+IFS= read -rs pw && printf '%s\n' "$pw" | docker compose exec -T carrel /usr/local/bin/carrel -config /etc/carrel/config.json -root-password; unset pw
+```
+
+It prints the account with `"username":"root"` and `"admin":true`. A new password ends every session and agent token of root. The password lives in kilo-secrets as `kilo/carrel-main-root`. An agent signs in again at `https://carrel.zyx.tw/mcp`: the authorization server is now `https://carrel.zyx.tw/accounts`.
+
+The groups `carrel-members` and `carrel-admins` below no longer count at the main site.
+
 ## Deploy
 
 - The stack runs on VM 117 (`ssh compose`) in `/opt/carrel-auth`. Its `.env` (mode 600) holds the secrets and the providers' credentials. Keycloak's port there is 3180.
