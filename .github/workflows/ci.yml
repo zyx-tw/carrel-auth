@@ -8,22 +8,13 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: theme
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: theme/package-lock.json
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npx prettier --check .
-      - run: bash -n ../realm/apply.sh ../deploy/smoke.sh ../deploy/smoke-standin.sh ../deploy/smoke-site.sh && sh -n ../deploy/carrel-start.sh && python3 -m py_compile ../deploy/smoke-sign-in.py
-        shell: bash
+      - run: bash -n deploy/smoke-site.sh && sh -n deploy/carrel-start.sh
+      - run: docker compose config --quiet
+        env:
+          CARREL_SITE_BIND: 127.0.0.1
+          CARREL_SITE_PORT: "8081"
 
   image:
     uses: zyx1121/.github/.github/workflows/image.yml@main
@@ -31,8 +22,8 @@ jobs:
       contents: read
       packages: write
     with:
-      images: '[{"name": "ghcr.io/zyx-tw/carrel-auth"}, {"name": "ghcr.io/zyx-tw/carrel-site", "file": "site/Dockerfile"}]'
-      smoke: bash deploy/smoke.sh && bash deploy/smoke-site.sh
+      images: '[{"name": "ghcr.io/zyx-tw/carrel-site", "file": "site/Dockerfile"}]'
+      smoke: bash deploy/smoke-site.sh
 
   promote:
     needs: [check, image]
@@ -41,4 +32,4 @@ jobs:
       contents: read
       packages: write
     with:
-      images: '["ghcr.io/zyx-tw/carrel-auth", "ghcr.io/zyx-tw/carrel-site"]'
+      images: '["ghcr.io/zyx-tw/carrel-site"]'

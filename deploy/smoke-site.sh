@@ -4,13 +4,12 @@
 # sign in, refuse a request for another name, and take a root password. ci
 # runs it with the image loaded as ghcr.io/zyx-tw/carrel-site:ci.
 set -euo pipefail
-export CARREL_AUTH_VERSION=ci CARREL_AUTH_URL=http://127.0.0.1 CARREL_AUTH_DB_PASSWORD=ci \
-  CARREL_AUTH_ADMIN_CLIENT_SECRET=ci CARREL_SITE_BIND=127.0.0.1 CARREL_SITE_PORT=3997
+export CARREL_AUTH_VERSION=ci CARREL_SITE_BIND=127.0.0.1 CARREL_SITE_PORT=3997
 # A project of its own: cleanup never reaches a stack running on this host.
 export COMPOSE_PROJECT_NAME=carrel-site-smoke
 trap 'docker compose logs --tail 40 carrel; docker compose down -v' EXIT
 base=http://127.0.0.1:3997
-docker compose up -d --no-deps carrel
+docker compose up -d carrel
 for _ in $(seq 30); do
   curl -so /dev/null "$base/" && break
   sleep 1
