@@ -52,7 +52,7 @@ Facts for coding agents and LLM tools. The rules for changing the code are in [A
 - **Run**: `docker compose up -d carrel`
 - **Verify**: `bash deploy/smoke-site.sh` after `docker build -f site/Dockerfile -t ghcr.io/zyx-tw/carrel-site:ci .`
 - **Config**: `CARREL_AUTH_VERSION`, `CARREL_SITE_BIND`, `CARREL_SITE_PORT`, and `CARREL_VERSION` with `CARREL_SHA256` in `site/Dockerfile`
-- **Secrets**: the `root` password and the site data, in the Compose volume on the host. Never in the repo.
+- **Secrets**: the `root` password is in kilo-secrets as `kilo/carrel-main-root`; the site DB, which holds only its hash, is in the Compose volume on the host. Never in the repo. Set or rotate the password as [AGENTS.md](AGENTS.md#the-main-sites-sign-in) says, and update kilo-secrets with it.
 - **Limits**: no machines and no gateway. Keep `/internal/*` closed at the reverse proxy.
 
 ## Development
