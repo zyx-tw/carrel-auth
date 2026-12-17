@@ -2,8 +2,8 @@
 # its SHA-256, with config.json. It runs no machines (no_machines) and signs
 # its operators in with Carrel accounts: the root account (zyx-tw/carrel#1680).
 FROM debian:13-slim AS fetch
-ARG CARREL_VERSION=v0.74.2
-ARG CARREL_SHA256=de0410720fa143ca32aacbe6a26ee3c93d4faf260b578c9774c8183e112741ee
+ARG CARREL_VERSION=v0.75.0
+ARG CARREL_SHA256=2bc30a87b70dd267d916d1a69637e7a4675d5a7741987bc5bc138c38c9e6c8c9
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSLo /carrel.tar.gz "https://github.com/zyx-tw/carrel/releases/download/$CARREL_VERSION/carrel-$CARREL_VERSION-linux-amd64.tar.gz" \
   && echo "$CARREL_SHA256  /carrel.tar.gz" | sha256sum -c - \
