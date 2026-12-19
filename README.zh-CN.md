@@ -13,7 +13,7 @@
 
 </div>
 
-`https://carrel.zyx.tw` 是 [Carrel](https://github.com/zyx-tw/carrel) 的主站：一个没有机器的控制面，让各实验室站点回报。它用自己的 Carrel 帐号让管理者登录。
+`https://carrel.zyx.tw` 是 [Carrel](https://carrel.zyx.tw/docs) 的主站：一个没有机器的控制面，让各实验室站点回报。它用自己的 Carrel 帐号让管理者登录。
 
 ## 功能
 
