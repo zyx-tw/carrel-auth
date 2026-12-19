@@ -1,8 +1,8 @@
 # The Carrel main site: the carrel binary from a release, checked against
 # its SHA-256, with config.json. The release comes from the public copy
 # zyx-tw/carrel-dist (zyx-tw/carrel#1996). It runs no machines (no_machines)
-# and signs
-# its operators in with Carrel accounts: the root account (zyx-tw/carrel#1680).
+# and signs its operators in with Carrel accounts: the root account
+# (zyx-tw/carrel#1680).
 FROM debian:13-slim AS fetch
 ARG CARREL_VERSION=v0.81.1
 ARG CARREL_SHA256=85a96af3edc05219865f3e645f69c4e31414e131c472e9a03b50639457511088
