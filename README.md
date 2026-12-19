@@ -11,7 +11,7 @@
 
 </div>
 
-`https://carrel.zyx.tw` is the [Carrel](https://github.com/zyx-tw/carrel) main site: a control plane with no machines, where lab sites report in. It signs its operators in with its own Carrel accounts.
+`https://carrel.zyx.tw` is the [Carrel](https://carrel.zyx.tw/docs) main site: a control plane with no machines, where lab sites report in. It signs its operators in with its own Carrel accounts.
 
 ## Features
 
