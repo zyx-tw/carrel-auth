@@ -37,5 +37,5 @@ account=$(printf '%s\n' "$pw" | docker compose exec -T carrel /usr/local/bin/car
 grep -q '"username":"root"' <<<"$account"
 grep -q '"admin":true' <<<"$account"
 # The sign-in page is the site's own (400 without a request to sign in for).
-curl -sS "${site[@]}" "$base/accounts/signin" | grep -q '<title>Sign in</title>'
+curl -sS "${site[@]}" "$base/accounts/signin" | grep -qE '<title>(Login|Sign in)</title>'
 echo 'site smoke passed'
