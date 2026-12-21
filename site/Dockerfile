@@ -4,8 +4,8 @@
 # and signs its operators in with Carrel accounts: the root account
 # (zyx-tw/carrel#1680).
 FROM debian:13-slim AS fetch
-ARG CARREL_VERSION=v0.94.0
-ARG CARREL_SHA256=0550812109c64dd38fbdb788b274410f95f984c0803cabc06ce418d7fa823158
+ARG CARREL_VERSION=v0.94.1
+ARG CARREL_SHA256=be359c86fd1fdbf6bb80513fb75ff3dc90cf0956ad6befec3b6bb4565363e699
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSLo /carrel.tar.gz "https://github.com/zyx-tw/carrel-dist/releases/download/$CARREL_VERSION/carrel-$CARREL_VERSION-linux-amd64.tar.gz" \
   && echo "$CARREL_SHA256  /carrel.tar.gz" | sha256sum -c - \
